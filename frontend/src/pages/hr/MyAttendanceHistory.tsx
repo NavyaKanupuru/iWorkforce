@@ -2,7 +2,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   CalendarDays,
-  Clock3,
   CheckCircle2,
   XCircle,
   AlertCircle,
@@ -72,10 +71,6 @@ const MyAttendanceHistory = () => {
       (item) => item.status.toLowerCase() === 'present'
     ).length
 
-    const late = filteredRecords.filter(
-      (item) => item.status.toLowerCase() === 'late'
-    ).length
-
     const halfDay = filteredRecords.filter(
       (item) => item.status.toLowerCase() === 'half_day'
     ).length
@@ -87,7 +82,6 @@ const MyAttendanceHistory = () => {
     return {
       total: filteredRecords.length,
       present,
-      late,
       halfDay,
       absent,
     }
@@ -307,13 +301,6 @@ const MyAttendanceHistory = () => {
             />
 
             <SummaryCard
-              title="Late"
-              value={summary.late}
-              icon={<Clock3 size={21} />}
-              color="orange"
-            />
-
-            <SummaryCard
               title="Half-Day"
               value={summary.halfDay}
               icon={<AlertCircle size={21} />}
@@ -436,7 +423,7 @@ interface SummaryCardProps {
   title: string
   value: number
   icon: React.ReactNode
-  color: 'blue' | 'green' | 'orange' | 'indigo' | 'red'
+  color: 'blue' | 'green'| 'indigo' | 'red'
 }
 
 const SummaryCard = ({

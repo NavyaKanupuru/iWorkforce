@@ -8,7 +8,7 @@ export interface CompOffRequest {
   worked_date: string
   requested_date: string
   reason: string | null
-  status: string
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired'
   applied_by: number
   reviewed_by: number | null
   reviewed_at: string | null
@@ -51,11 +51,25 @@ export const reviewCompOffRequest = async (
 export const getEmployeeCompOffBalance = async (
   employeeId: number
 ): Promise<CompOffBalance> => {
-  const response = await api.get<CompOffBalance>(
-    `/comp-off/employee/${employeeId}/balance`
-  )
+  try {
+    const response = await api.get<CompOffBalance>(
+      `/comp-off/employee/${employeeId}/balance`
+    )
 
-  return response.data
+    return response.data
+  } catch (error: any) {
+    // No Comp-Off balance means the employee has zero balance
+    if (error.response?.status === 404) {
+      return {
+        comp_off_balance_id: 0,
+        employee_id: employeeId,
+        granted_days: 0,
+        used_days: 0,
+      }
+    }
+
+    throw error
+  }
 }
 
 // Get employee Comp-Off request history

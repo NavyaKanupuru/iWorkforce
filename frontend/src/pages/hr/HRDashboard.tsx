@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from 'react'
 import {
   Users,
@@ -28,7 +29,7 @@ import {
 import {
   getAllLeaveRequests,
   getAllLeaveTypes,
-  reviewLeaveRequest,
+  hrReviewLeaveRequest,
   type LeaveRequest,
   type LeaveType,
 } from '../../services/leaveService'
@@ -42,6 +43,10 @@ import {
   reviewCompOffRequest,
   type CompOffRequest,
 } from '../../services/compOffService'
+import {
+  getCompanyHolidays,
+  type CompanyHoliday,
+} from '../../services/calendarService'
 import { useAuth } from '../../hooks/useAuth'
 
 interface Employee {
@@ -129,12 +134,20 @@ function HRDashboard() {
   const [employees, setEmployees] = useState<Employee[]>([])
   const [attendance, setattendance] = useState<attendance[]>([])
   const [myattendance, setMyattendance] = useState<attendance | null>(null)
+
   const [attendanceActionLoading, setattendanceActionLoading] = useState(false)
   const [attendanceMessage, setattendanceMessage] = useState('')
+
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([])
   const [wfhRequests, setWfhRequests] = useState<WFHRequest[]>([])
   const [compOffRequests, setCompOffRequests] = useState<CompOffRequest[]>([])
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([])
+
+  const [companyHolidays, setCompanyHolidays] = useState<CompanyHoliday[]>([])
+  const [holidayLoading, setHolidayLoading] = useState(false)
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState(
+    getLocalDate(new Date())
+  )
 
   const [managerName, setManagerName] = useState('')
   const [selectedDate, setSelectedDate] = useState(getLocalDate(new Date()))
@@ -202,6 +215,44 @@ function HRDashboard() {
   useEffect(() => {
     void loadDashboard()
   }, [user?.employee_id])
+
+  // Load company holidays for the displayed calendar year.
+  useEffect(() => {
+    const loadCompanyHolidays = async () => {
+      try {
+        setHolidayLoading(true)
+
+        const year = calendarMonth.getFullYear()
+        const response = await getCompanyHolidays(year)
+
+        setCompanyHolidays(
+          response
+            .filter((holiday) => holiday.is_active)
+            .sort((a, b) =>
+              a.holiday_date.localeCompare(b.holiday_date)
+            )
+        )
+      } catch (err) {
+        console.error('Unable to load company holidays:', err)
+        setCompanyHolidays([])
+      } finally {
+        setHolidayLoading(false)
+      }
+    }
+
+    void loadCompanyHolidays()
+  }, [calendarMonth])
+
+  // Automatically hide successful attendance messages after 5 seconds.
+  useEffect(() => {
+    if (!attendanceMessage) return
+
+    const timer = window.setTimeout(() => {
+      setattendanceMessage('')
+    }, 5000)
+
+    return () => window.clearTimeout(timer)
+  }, [attendanceMessage])
 
   // Active employees, excluding HR accounts.
   const activeEmployees = employees.filter(
@@ -355,7 +406,7 @@ function HRDashboard() {
       iconBg: 'bg-blue-50',
     },
     {
-      title: 'attendance Not Marked',
+      title: 'Attendance Not Marked',
       value: attendanceNotMarked,
       description: 'Excludes approved leave and WFH',
       icon: CircleAlert,
@@ -478,7 +529,7 @@ function HRDashboard() {
       setError('')
 
       if (request.kind === 'leave') {
-        await reviewLeaveRequest(request.id, status)
+        await hrReviewLeaveRequest(request.id, status)
       } else if (request.kind === 'wfh') {
         await reviewWFHRequest(request.id, status)
       } else {
@@ -535,45 +586,25 @@ function HRDashboard() {
     })),
   ]
 
-  // Calendar request indicators
-  const calendarMarks: Record<string, string[]> = {}
-
-  const addMark = (date: string, colour: string) => {
-    calendarMarks[date] = calendarMarks[date] || []
-
-    if (!calendarMarks[date].includes(colour)) {
-      calendarMarks[date].push(colour)
-    }
-  }
-
-  allRequests.forEach((request) => {
-    const status = request.status.toLowerCase()
-
-    if (status === 'rejected' || status === 'cancelled') return
-
-    const colour =
-      status === 'pending'
-        ? 'bg-amber-500'
-        : request.kind === 'leave'
-          ? 'bg-green-600'
-          : request.kind === 'wfh'
-            ? 'bg-violet-500'
-            : 'bg-blue-600'
-
-    const cursor = new Date(`${request.start.slice(0, 10)}T00:00:00`)
-    const last = new Date(`${request.end.slice(0, 10)}T00:00:00`)
-
-    for (; cursor <= last; cursor.setDate(cursor.getDate() + 1)) {
-      addMark(getLocalDate(cursor), colour)
-    }
-  })
-
+  // Calendar calculations.
   const calYear = calendarMonth.getFullYear()
   const calMonth = calendarMonth.getMonth()
   const calStart = (new Date(calYear, calMonth, 1).getDay() + 6) % 7
   const calDays = new Date(calYear, calMonth + 1, 0).getDate()
   const calCells = Math.ceil((calStart + calDays) / 7) * 7
   const todayString = getLocalDate(new Date())
+
+  // Find holiday on the selected date.
+  const selectedHoliday = companyHolidays.find(
+    (holiday) =>
+      holiday.holiday_date.slice(0, 10) === selectedCalendarDate
+  )
+
+  // Company holidays in the displayed year.
+  const yearlyHolidays = companyHolidays.filter(
+    (holiday) =>
+      holiday.holiday_date.slice(0, 4) === String(calYear)
+  )
 
   const recentActivity = allRequests
     .filter((request) => request.status.toLowerCase() !== 'pending')
@@ -610,8 +641,6 @@ function HRDashboard() {
             onChange={(event) => setSelectedDate(event.target.value)}
             className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-700 shadow-sm outline-none focus:border-blue-800 focus:ring-2 focus:ring-blue-800/10"
           />
-
-          
         </div>
       </div>
 
@@ -699,7 +728,9 @@ function HRDashboard() {
         </div>
 
         {attendanceMessage && (
-          <p className="mt-4 text-sm text-green-700">{attendanceMessage}</p>
+          <p className="mt-4 text-sm text-green-700">
+            {attendanceMessage}
+          </p>
         )}
       </section>
 
@@ -883,7 +914,7 @@ function HRDashboard() {
         </section>
       </div>
 
-      {/* Pending requests and Team calendar */}
+      {/* Pending requests and Company Holiday Calendar */}
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[1.7fr_1fr]">
         {/* Pending requests */}
         <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -1006,15 +1037,15 @@ function HRDashboard() {
           )}
         </section>
 
-        {/* Team calendar */}
+        {/* Company Holiday Calendar */}
         <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-5">
             <div>
               <h2 className="text-lg font-medium text-slate-900">
-                Team calendar
+                Company Holiday Calendar
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Plan ahead with your team
+                Company holidays and weekly weekends
               </p>
             </div>
 
@@ -1039,9 +1070,9 @@ function HRDashboard() {
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
                     setCalendarMonth(new Date(calYear, calMonth - 1, 1))
-                  }
+                  }}
                   aria-label="Previous month"
                   className="rounded-lg p-2 text-slate-600 transition hover:bg-slate-100"
                 >
@@ -1050,9 +1081,9 @@ function HRDashboard() {
 
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
                     setCalendarMonth(new Date(calYear, calMonth + 1, 1))
-                  }
+                  }}
                   aria-label="Next month"
                   className="rounded-lg p-2 text-slate-600 transition hover:bg-slate-100"
                 >
@@ -1066,7 +1097,9 @@ function HRDashboard() {
               {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, index) => (
                 <div
                   key={`${day}-${index}`}
-                  className="pb-2 text-xs font-medium text-slate-500"
+                  className={`pb-2 text-xs font-medium ${
+                    index >= 5 ? 'text-slate-400' : 'text-slate-500'
+                  }`}
                 >
                   {day}
                 </div>
@@ -1079,7 +1112,7 @@ function HRDashboard() {
                   return (
                     <div
                       key={`empty-${index}`}
-                      className="flex h-10 items-center justify-center"
+                      className="flex h-11 items-center justify-center"
                     />
                   )
                 }
@@ -1087,32 +1120,43 @@ function HRDashboard() {
                 const date = new Date(calYear, calMonth, dayNumber)
                 const dateString = getLocalDate(date)
                 const isToday = dateString === todayString
-                const marks = calendarMarks[dateString] || []
+                const isSelected = dateString === selectedCalendarDate
+                const isWeekend = date.getDay() === 0 || date.getDay() === 6
+
+                const holiday = companyHolidays.find(
+                  (item) => item.holiday_date.slice(0, 10) === dateString
+                )
 
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={dateString}
-                    className="flex h-10 flex-col items-center"
+                    onClick={() => setSelectedCalendarDate(dateString)}
+                    title={
+                      holiday
+                        ? holiday.holiday_name
+                        : isWeekend
+                          ? 'Weekend'
+                          : formatLong(dateString)
+                    }
+                    className={`relative mx-auto flex h-10 w-10 flex-col items-center justify-center rounded-lg text-sm transition ${
+                      holiday
+                        ? 'bg-[#15396B] font-semibold text-white hover:bg-blue-900'
+                        : isSelected
+                          ? 'bg-blue-100 font-semibold text-[#15396B]'
+                          : isToday
+                            ? 'border-2 border-[#15396B] font-semibold text-[#15396B]'
+                            : isWeekend
+                              ? 'bg-slate-100 text-slate-400 hover:bg-slate-200'
+                              : 'text-slate-800 hover:bg-blue-50'
+                    }`}
                   >
-                    <span
-                      className={`flex h-8 w-8 items-center justify-center rounded-lg text-sm transition ${
-                        isToday
-                          ? 'bg-[#15396B] font-semibold text-white shadow-sm'
-                          : 'text-slate-800 hover:bg-blue-50'
-                      }`}
-                    >
-                      {dayNumber}
-                    </span>
+                    {dayNumber}
 
-                    <span className="mt-0.5 flex h-1.5 items-center gap-0.5">
-                      {marks.slice(0, 3).map((colour, markIndex) => (
-                        <span
-                          key={`${dateString}-${markIndex}`}
-                          className={`h-1.5 w-1.5 rounded-full ${colour}`}
-                        />
-                      ))}
-                    </span>
-                  </div>
+                    {holiday && (
+                      <span className="absolute bottom-1 h-1 w-1 rounded-full bg-white" />
+                    )}
+                  </button>
                 )
               })}
             </div>
@@ -1120,24 +1164,117 @@ function HRDashboard() {
             {/* Calendar legend */}
             <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-slate-100 pt-4 text-[11px] text-slate-500">
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-green-600" />
-                Approved leave
+                <span className="h-2.5 w-2.5 rounded-sm bg-[#15396B]" />
+                Company holiday
               </span>
 
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-violet-500" />
-                Approved WFH
+                <span className="h-2.5 w-2.5 rounded-sm bg-slate-200" />
+                Weekend
               </span>
 
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-amber-500" />
-                Pending
+                <span className="h-2.5 w-2.5 rounded-sm border-2 border-[#15396B]" />
+                Today
               </span>
+            </div>
 
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-blue-600" />
-                Comp Off
-              </span>
+            {/* Selected date information */}
+            <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                Selected date
+              </p>
+
+              <p className="mt-1 text-sm font-semibold text-slate-900">
+                {formatLong(selectedCalendarDate)}
+              </p>
+
+              {selectedHoliday ? (
+                <div className="mt-3">
+                  <span className="inline-flex rounded-full bg-blue-100 px-2.5 py-1 text-xs font-medium text-[#15396B]">
+                    Company holiday
+                  </span>
+
+                  <p className="mt-2 text-sm font-semibold text-slate-900">
+                    {selectedHoliday.holiday_name}
+                  </p>
+
+                  {selectedHoliday.holiday_type && (
+                    <p className="mt-1 text-xs text-slate-500">
+                      Type: {selectedHoliday.holiday_type}
+                    </p>
+                  )}
+
+                  {selectedHoliday.description && (
+                    <p className="mt-2 text-sm text-slate-600">
+                      {selectedHoliday.description}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-2 text-sm text-slate-500">
+                  {new Date(`${selectedCalendarDate}T00:00:00`).getDay() === 0 ||
+                  new Date(`${selectedCalendarDate}T00:00:00`).getDay() === 6
+                    ? 'Weekly weekend. Saturday and Sunday are non-working days.'
+                    : 'No company holiday on this date.'}
+                </p>
+              )}
+            </div>
+
+            {/* Yearly holiday list */}
+            <div className="mt-5">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Company holidays in {calYear}
+              </h3>
+
+              {holidayLoading ? (
+                <p className="mt-3 text-sm text-slate-500">
+                  Loading holidays...
+                </p>
+              ) : yearlyHolidays.length === 0 ? (
+                <p className="mt-3 text-sm text-slate-500">
+                  No company holidays found for {calYear}.
+                </p>
+              ) : (
+                <div className="mt-3 max-h-48 space-y-2 overflow-y-auto">
+                  {yearlyHolidays.map((holiday) => (
+                    <button
+                      type="button"
+                      key={holiday.holiday_id}
+                      onClick={() => {
+                        const holidayDate = holiday.holiday_date.slice(0, 10)
+                        setSelectedCalendarDate(holidayDate)
+
+                        const date = new Date(`${holidayDate}T00:00:00`)
+                        setCalendarMonth(
+                          new Date(date.getFullYear(), date.getMonth(), 1)
+                        )
+                      }}
+                      className={`flex w-full items-start justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition hover:border-blue-200 hover:bg-blue-50 ${
+                        holiday.holiday_date.slice(0, 10) === selectedCalendarDate
+                          ? 'border-blue-300 bg-blue-50'
+                          : 'border-slate-100 bg-white'
+                      }`}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-slate-800">
+                          {holiday.holiday_name}
+                        </span>
+
+                        {holiday.holiday_type && (
+                          <span className="mt-0.5 block text-xs text-slate-500">
+                            {holiday.holiday_type}
+                          </span>
+                        )}
+                      </span>
+
+                      <span className="shrink-0 text-xs font-medium text-[#15396B]">
+                        {formatShort(holiday.holiday_date)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </section>

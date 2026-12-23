@@ -29,7 +29,14 @@ class CompOffRequest(Base):
     reason = Column(Text)
 
     status = Column(
-        Enum("pending", "approved", "rejected", "cancelled"),
+        Enum(
+            "pending",
+            "approved",
+            "rejected",
+            "cancelled",
+            "expired"
+        ),
+        nullable=False,
         server_default=text("'pending'")
     )
 

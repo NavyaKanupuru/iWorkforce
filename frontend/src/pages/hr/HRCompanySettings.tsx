@@ -1,5 +1,6 @@
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ChangeEvent } from 'react'
+import * as XLSX from 'xlsx'
 import {
   Clock,
   CalendarDays,
@@ -13,6 +14,8 @@ import {
   RefreshCw,
   ShieldCheck,
   ClipboardCheck,
+  Upload,
+  FileSpreadsheet,
 } from 'lucide-react'
 
 import {
@@ -35,6 +38,55 @@ import {
 } from '../../services/calendarService'
 
 import api from '../../services/api'
+
+// ==================================================
+// Excel holiday row type
+// ==================================================
+type HolidayExcelRow = {
+  holiday_name: string
+  holiday_date: string
+  holiday_type: 'public' | 'company' | 'optional'
+  description: string | null
+  rowNumber: number
+  error: string
+}
+
+// Convert Excel date values into YYYY-MM-DD.
+const getExcelDate = (value: unknown): string | null => {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const year = value.getFullYear()
+    const month = String(value.getMonth() + 1).padStart(2, '0')
+    const day = String(value.getDate()).padStart(2, '0')
+    return `${year}-${month}-${day}`
+  }
+
+  if (typeof value === 'number') {
+    const parsed = XLSX.SSF.parse_date_code(value)
+    if (!parsed) return null
+    const year = parsed.y
+    const month = String(parsed.m).padStart(2, '0')
+    const day = String(parsed.d).padStart(2, '0')
+    return `${year}-${month}-${day}`
+  }
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null
+
+    const [year, month, day] = trimmed.split('-').map(Number)
+    const date = new Date(year, month - 1, day)
+    if (
+      date.getFullYear() !== year ||
+      date.getMonth() !== month - 1 ||
+      date.getDate() !== day
+    ) {
+      return null
+    }
+    return trimmed
+  }
+
+  return null
+}
 
 // ==================================================
 // Component
@@ -105,6 +157,10 @@ const HRCompanySettings = () => {
   const [holidayYear, setHolidayYear] = useState(
     new Date().getFullYear()
   )
+
+  // Excel holiday upload preview
+  const [excelHolidayRows, setExcelHolidayRows] = useState<HolidayExcelRow[]>([])
+  const [excelFileName, setExcelFileName] = useState('')
 
   // --------------------------------------------------
   // General states
@@ -547,6 +603,129 @@ const HRCompanySettings = () => {
       console.error('Failed to deactivate holiday:', error)
       showMessage('Unable to deactivate company holiday.', 'error')
     }
+  }
+
+  // --------------------------------------------------
+  // Read and validate uploaded Excel file
+  // --------------------------------------------------
+
+  const handleHolidayExcelUpload = async (
+    event: ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+
+    setMessage('')
+    setExcelHolidayRows([])
+    setExcelFileName('')
+
+    try {
+      const buffer = await file.arrayBuffer()
+      const workbook = XLSX.read(buffer, { type: 'array', cellDates: true })
+      const sheetName = workbook.SheetNames[0]
+
+      if (!sheetName) {
+        showMessage('The Excel file is empty.', 'error')
+        return
+      }
+
+      const worksheet = workbook.Sheets[sheetName]
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+        worksheet,
+        { defval: '' }
+      )
+
+      if (rawRows.length === 0) {
+        showMessage('No holiday records found in the Excel file.', 'error')
+        return
+      }
+
+      const requiredColumns = [
+        'holiday_name',
+        'holiday_date',
+        'holiday_type',
+        'description',
+      ]
+
+      const actualColumns = Object.keys(rawRows[0]).map((key) =>
+        key.trim().toLowerCase()
+      )
+      const missingColumns = requiredColumns.filter(
+        (column) => !actualColumns.includes(column)
+      )
+
+      if (missingColumns.length > 0) {
+        showMessage(
+          `Missing Excel columns: ${missingColumns.join(', ')}`,
+          'error'
+        )
+        return
+      }
+
+      const parsedRows: HolidayExcelRow[] = []
+
+      rawRows.forEach((row, index) => {
+        const normalizedRow: Record<string, unknown> = {}
+        Object.entries(row).forEach(([key, value]) => {
+          normalizedRow[key.trim().toLowerCase()] = value
+        })
+
+        const rawName = normalizedRow.holiday_name
+        const rawDate = normalizedRow.holiday_date
+        const rawType = normalizedRow.holiday_type
+        const rawDescription = normalizedRow.description
+
+        // Ignore completely blank spreadsheet rows.
+        const isBlankRow = [rawName, rawDate, rawType, rawDescription].every(
+          (value) => String(value ?? '').trim() === ''
+        )
+        if (isBlankRow) return
+
+        const name = String(rawName ?? '').trim()
+        const date = getExcelDate(rawDate)
+        const type = String(rawType ?? '').trim().toLowerCase()
+        const description = String(rawDescription ?? '').trim()
+
+        const errors: string[] = []
+        if (!name) errors.push('Holiday name is required.')
+        if (!date) errors.push('Invalid date. Use an Excel date or YYYY-MM-DD.')
+        if (!['public', 'company', 'optional'].includes(type)) {
+          errors.push('Type must be public, company or optional.')
+        }
+
+        parsedRows.push({
+          holiday_name: name,
+          holiday_date: date || '',
+          holiday_type: type as HolidayExcelRow['holiday_type'],
+          description: description || null,
+          rowNumber: index + 2,
+          error: errors.join(' '),
+        })
+      })
+
+      if (parsedRows.length === 0) {
+        showMessage('No holiday records found in the Excel file.', 'error')
+        return
+      }
+
+      setExcelHolidayRows(parsedRows)
+      setExcelFileName(file.name)
+      const invalidCount = parsedRows.filter((row) => row.error).length
+      showMessage(
+        `${parsedRows.length} rows loaded. ${invalidCount} row(s) need correction. Review the preview below.`
+      )
+    } catch (error) {
+      console.error('Excel holiday upload error:', error)
+      showMessage('Unable to read this Excel file. Please use .xlsx or .xls.', 'error')
+    } finally {
+      // Allow selecting the same file again after correcting it.
+      event.target.value = ''
+    }
+  }
+
+  const clearHolidayExcelPreview = () => {
+    setExcelHolidayRows([])
+    setExcelFileName('')
   }
 
   // --------------------------------------------------
@@ -1287,16 +1466,29 @@ const HRCompanySettings = () => {
                 </p>
               </div>
 
-              <button
-                onClick={() => {
-                  resetHolidayForm()
-                  setShowHolidayForm(true)
-                }}
-                className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
-              >
-                <Plus size={17} />
-                Add Holiday
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-medium text-indigo-700 hover:bg-indigo-100">
+                  <Upload size={17} />
+                  Upload Excel
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls"
+                    onChange={handleHolidayExcelUpload}
+                    className="hidden"
+                  />
+                </label>
+
+                <button
+                  onClick={() => {
+                    resetHolidayForm()
+                    setShowHolidayForm(true)
+                  }}
+                  className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
+                >
+                  <Plus size={17} />
+                  Add Holiday
+                </button>
+              </div>
 
             </div>
 
@@ -1331,6 +1523,82 @@ const HRCompanySettings = () => {
               </button>
 
             </div>
+
+            {/* Excel upload preview */}
+
+            {excelHolidayRows.length > 0 && (
+              <div className="mt-6 rounded-xl border border-indigo-200 bg-indigo-50/30 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="rounded-lg bg-indigo-100 p-2 text-indigo-700">
+                      <FileSpreadsheet size={20} />
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-gray-900">Excel Upload Preview</h3>
+                      <p className="mt-1 text-xs text-gray-500">{excelFileName}</p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={clearHolidayExcelPreview}
+                    className="rounded-lg p-1 text-gray-500 hover:bg-gray-100"
+                    title="Clear preview"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="mt-4 flex flex-wrap gap-3 text-xs">
+                  <span className="rounded-full bg-gray-100 px-3 py-1.5 font-medium text-gray-700">
+                    Total: {excelHolidayRows.length}
+                  </span>
+                  <span className="rounded-full bg-green-100 px-3 py-1.5 font-medium text-green-700">
+                    Valid: {excelHolidayRows.filter((row) => !row.error).length}
+                  </span>
+                  <span className="rounded-full bg-red-100 px-3 py-1.5 font-medium text-red-700">
+                    Invalid: {excelHolidayRows.filter((row) => row.error).length}
+                  </span>
+                </div>
+
+                <div className="mt-4 overflow-x-auto rounded-lg border border-gray-200 bg-white">
+                  <table className="w-full min-w-[850px] text-left">
+                    <thead>
+                      <tr className="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-500">
+                        <th className="px-3 py-3 font-semibold">Excel Row</th>
+                        <th className="px-3 py-3 font-semibold">Holiday</th>
+                        <th className="px-3 py-3 font-semibold">Date</th>
+                        <th className="px-3 py-3 font-semibold">Type</th>
+                        <th className="px-3 py-3 font-semibold">Description</th>
+                        <th className="px-3 py-3 font-semibold">Validation</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {excelHolidayRows.map((row) => (
+                        <tr key={row.rowNumber} className="border-b border-gray-100">
+                          <td className="px-3 py-3 text-sm text-gray-600">{row.rowNumber}</td>
+                          <td className="px-3 py-3 text-sm font-medium text-gray-800">{row.holiday_name || '-'}</td>
+                          <td className="px-3 py-3 text-sm text-gray-600">{row.holiday_date || '-'}</td>
+                          <td className="px-3 py-3 text-sm capitalize text-gray-600">{row.holiday_type || '-'}</td>
+                          <td className="px-3 py-3 text-sm text-gray-600">{row.description || '-'}</td>
+                          <td className="px-3 py-3">
+                            {row.error ? (
+                              <span className="text-xs font-medium text-red-600">{row.error}</span>
+                            ) : (
+                              <span className="rounded-full bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700">Valid</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <p className="mt-3 text-xs text-gray-500">
+                  This step only reads and validates the Excel file in your browser. It does not save holidays to the database yet. The bulk-save API will be connected after the preview is confirmed.
+                </p>
+              </div>
+            )}
 
             {/* Holiday form */}
 
@@ -1566,21 +1834,6 @@ const HRCompanySettings = () => {
             </div>
 
           </section>
-
-          <div className="rounded-lg border border-blue-100 bg-blue-50 p-4 text-sm text-blue-800">
-
-            <p className="font-semibold">
-              Shared company holidays
-            </p>
-
-            <p className="mt-1 text-xs">
-              Holidays saved here are stored centrally. They can appear in
-              employee, manager and HR calendars when those calendars fetch
-              company holiday events from the backend.
-            </p>
-
-          </div>
-
         </div>
       )}
 

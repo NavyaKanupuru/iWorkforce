@@ -54,9 +54,11 @@ class LeaveRequest(Base):
 
     reason = Column(Text)
 
+    # Overall leave workflow status
     status = Column(
-        Enum("pending", "approved", "rejected", "cancelled"),
-        server_default=text("'pending'")
+        Enum("pending", "approved", "rejected", "cancelled","expired"),
+        server_default=text("'pending'"),
+        nullable=False
     )
 
     applied_by = Column(
@@ -65,12 +67,52 @@ class LeaveRequest(Base):
         nullable=False
     )
 
+    # --------------------------------------------------
+    # MANAGER REVIEW
+    # --------------------------------------------------
+
+    manager_status = Column(
+        Enum("approved", "rejected"),
+        nullable=True
+    )
+
+    manager_reviewed_by = Column(
+        Integer,
+        ForeignKey("employees.employee_id"),
+        nullable=True
+    )
+
+    manager_reviewed_at = Column(DateTime, nullable=True)
+
+    manager_comments = Column(String(1000), nullable=True)
+
+    # --------------------------------------------------
+    # HR FINAL REVIEW
+    # --------------------------------------------------
+
+    hr_status = Column(
+        Enum("approved", "rejected"),
+        nullable=True
+    )
+
+    hr_reviewed_by = Column(
+        Integer,
+        ForeignKey("employees.employee_id"),
+        nullable=True
+    )
+
+    hr_reviewed_at = Column(DateTime, nullable=True)
+
+    hr_comments = Column(String(1000), nullable=True)
+
+    # Existing review fields retained for compatibility
     reviewed_by = Column(
         Integer,
         ForeignKey("employees.employee_id")
     )
 
     reviewed_at = Column(DateTime)
+
     comments = Column(String(1000))
 
     created_at = Column(

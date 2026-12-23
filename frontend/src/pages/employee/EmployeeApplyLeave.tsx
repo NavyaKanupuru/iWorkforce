@@ -1,3 +1,4 @@
+
 import { useEffect, useState, useRef } from 'react'
 import type { FormEvent } from 'react'
 import {
@@ -56,9 +57,14 @@ const EmployeeApplyLeave = () => {
 
   const alertRef = useRef<HTMLDivElement>(null)
 
+  // Load data when the logged-in employee is available
   useEffect(() => {
-    loadLeaveTypes()
-    loadLeaveBalances()
+    if (user?.employee_id) {
+      console.log('Logged-in Employee ID:', user.employee_id)
+
+      loadLeaveTypes()
+      loadLeaveBalances()
+    }
   }, [user?.employee_id])
 
   useEffect(() => {
@@ -87,10 +93,9 @@ const EmployeeApplyLeave = () => {
 
       const data = await getAllLeaveTypes()
 
-      // Only Casual Leave and Sick Leave can be selected by employees.
-      // Comp-Off is a separate balance and is used automatically for Casual Leave.
       const supportedLeaveTypes = data.filter((item) => {
         const name = item.leave_name.toLowerCase().replace(/-/g, ' ').trim()
+
         return (
           item.is_active &&
           (name === 'casual leave' || name === 'sick leave')
@@ -99,6 +104,8 @@ const EmployeeApplyLeave = () => {
 
       setLeaveTypes(supportedLeaveTypes)
     } catch (err: any) {
+      console.error('Unable to load leave types:', err)
+
       setError(
         err.response?.data?.detail || 'Unable to load leave types.'
       )
@@ -112,10 +119,24 @@ const EmployeeApplyLeave = () => {
     setBalanceLoading(true)
 
     try {
+      console.log('Logged-in Employee:', user)
+
       const data = await getMyLeaveBalance()
-      setLeaveBalances(data)
+
+      console.log('Employee Leave Balance API Response:', data)
+
+      if (Array.isArray(data)) {
+        setLeaveBalances(data)
+      } else {
+        console.error('Invalid leave balance response:', data)
+        setLeaveBalances([])
+      }
     } catch (err: any) {
-      console.error('Unable to load regular leave balances:', err)
+      console.error(
+        'Unable to load regular leave balances:',
+        err.response?.data || err
+      )
+
       setLeaveBalances([])
     }
 
@@ -124,10 +145,17 @@ const EmployeeApplyLeave = () => {
         const compOffData = await getEmployeeCompOffBalance(
           user.employee_id
         )
+
+        console.log('Employee Comp-Off Balance:', compOffData)
+
         setCompOffBalance(compOffData)
       }
     } catch (err: any) {
-      console.error('Unable to load Comp-Off balance:', err)
+      console.error(
+        'Unable to load Comp-Off balance:',
+        err.response?.data || err
+      )
+
       setCompOffBalance(null)
     } finally {
       setBalanceLoading(false)
@@ -161,7 +189,6 @@ const EmployeeApplyLeave = () => {
   const isCasualLeave = selectedLeaveName === 'casual leave'
   const isSickLeave = selectedLeaveName === 'sick leave'
 
-  // Only Casual Leave and Sick Leave support half-day requests.
   const supportsHalfDay = isCasualLeave || isSickLeave
 
   // Available regular leave balances
@@ -204,17 +231,14 @@ const EmployeeApplyLeave = () => {
       : 0
     : calculateWorkingDays(startDate, endDate)
 
-  // Comp-Off available balance (kept separate from regular leave balances)
+  // Comp-Off available balance
   const compOffAvailable = Math.max(
     0,
     Number(compOffBalance?.granted_days || 0) -
       Number(compOffBalance?.used_days || 0)
   )
 
-  // Estimated deduction for Casual Leave:
-  // 1. Use Comp-Off first.
-  // 2. Use Casual Leave balance for the remaining days.
-  // 3. Any remaining days are estimated as LOP.
+  // Casual Leave uses Comp-Off first
   const casualCompOffDaysUsed = isCasualLeave
     ? Math.min(totalDays, compOffAvailable)
     : 0
@@ -226,7 +250,7 @@ const EmployeeApplyLeave = () => {
       )
     : 0
 
-  // Sick Leave uses Sick Leave balance only. It never uses Comp-Off.
+  // Sick Leave uses Sick Leave balance only
   const sickLeaveDaysUsed = isSickLeave
     ? Math.min(totalDays, sickLeaveAvailable)
     : 0
@@ -245,7 +269,7 @@ const EmployeeApplyLeave = () => {
     selectedLeaveType.certificate_after_days !== null &&
     totalDays > selectedLeaveType.certificate_after_days
 
-  // Get today's date in YYYY-MM-DD format
+  // Today's date in YYYY-MM-DD format
   const today = () => {
     const date = new Date()
     const year = date.getFullYear()
@@ -301,7 +325,6 @@ const EmployeeApplyLeave = () => {
       return
     }
 
-    // Half-day validation
     if (isHalfDay) {
       if (!supportsHalfDay) {
         setError(
@@ -334,7 +357,6 @@ const EmployeeApplyLeave = () => {
       return
     }
 
-    // Medical certificate validation
     if (certificateRequired && !certificate) {
       setError('Please upload your medical certificate.')
       return
@@ -375,7 +397,6 @@ const EmployeeApplyLeave = () => {
             : null,
       })
 
-      // Upload certificate after creating leave request
       if (certificate) {
         try {
           await uploadMedicalCertificate(
@@ -715,7 +736,6 @@ const EmployeeApplyLeave = () => {
 
               {/* Date Selection */}
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-
                 <div>
                   <label className="mb-2 block text-sm font-medium text-slate-700">
                     Start date <span className="text-red-500">*</span>
@@ -752,7 +772,6 @@ const EmployeeApplyLeave = () => {
                     className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-[#15396B] focus:ring-2 focus:ring-[#15396B]/10 disabled:cursor-not-allowed disabled:bg-slate-100"
                   />
                 </div>
-
               </div>
 
               {/* Working Days */}
@@ -995,7 +1014,6 @@ const EmployeeApplyLeave = () => {
 
               {/* Footer */}
               <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-5">
-
                 <p className="text-xs text-slate-400">
                   * Required fields
                 </p>
@@ -1029,7 +1047,6 @@ const EmployeeApplyLeave = () => {
 
           {/* Leave Policy */}
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-5">
               <h2 className="font-semibold text-slate-900">
                 Leave policy
@@ -1039,7 +1056,6 @@ const EmployeeApplyLeave = () => {
             </div>
 
             <div className="space-y-5 p-5">
-
               <div>
                 <p className="text-sm text-slate-500">
                   Selected leave type
@@ -1113,13 +1129,11 @@ const EmployeeApplyLeave = () => {
                   Working days are calculated from Monday to Friday. Company holidays are not currently excluded from this estimate.
                 </p>
               </div>
-
             </div>
           </section>
 
           {/* Before You Submit */}
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-
             <div className="border-b border-slate-200 px-5 py-5">
               <h2 className="font-semibold text-slate-900">
                 Before you submit
@@ -1127,7 +1141,6 @@ const EmployeeApplyLeave = () => {
             </div>
 
             <div className="space-y-5 p-5">
-
               <div className="flex items-start gap-3">
                 <div className="rounded-lg bg-blue-50 p-2 text-[#15396B]">
                   <CheckCircle2 size={18} />
@@ -1167,7 +1180,6 @@ const EmployeeApplyLeave = () => {
                   Your leave request is not approved immediately after submission. Check My Leave Requests to track its status.
                 </p>
               </div>
-
             </div>
           </section>
 

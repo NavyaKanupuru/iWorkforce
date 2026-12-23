@@ -418,7 +418,9 @@ const HRApplyLeaveOnBehalf = () => {
         end_date: endDate,
         reason: reason.trim() || null,
         is_half_day: isHalfDay,
-        half_day_period: isHalfDay ? halfDayPeriod : null,
+        half_day_period: isHalfDay
+          ? (halfDayPeriod as 'first_half' | 'second_half')
+          : null,
       })
 
       setSuccess(
@@ -615,7 +617,7 @@ const HRApplyLeaveOnBehalf = () => {
                   key={type.leave_type_id}
                   value={type.leave_type_id}
                 >
-                  {type.leave_name} ({type.default_days} days)
+                  {type.leave_name} 
                 </option>
               ))}
             </select>

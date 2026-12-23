@@ -1,3 +1,4 @@
+
 from sqlalchemy import (
     Column, Integer, Time, DateTime,
     ForeignKey, text
@@ -11,8 +12,6 @@ class attendanceSetting(Base):
     setting_id = Column(Integer, primary_key=True, index=True)
 
     work_start_time = Column(Time, nullable=False)
-
-    late_after_time = Column(Time, nullable=False)
 
     absent_after_time = Column(Time, nullable=False)
 

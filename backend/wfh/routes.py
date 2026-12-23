@@ -22,18 +22,23 @@ router = APIRouter(
 )
 
 
-# Helper: Check whether a user can access another employee's WFH records
+# --------------------------------------------------
+# Helper: Employee access control
+# --------------------------------------------------
+
 def check_employee_access(
     db: Session,
     current_user: Employee,
     employee_id: int
 ):
-    # HR can access all employee records
+
+    # HR can access everyone
     if current_user.role == "hr":
         return
 
-    # Employees can access only their own records
+    # Employees can access their own records
     if current_user.role == "employee":
+
         if current_user.employee_id == employee_id:
             return
 
@@ -42,13 +47,21 @@ def check_employee_access(
             detail="You can only access your own WFH requests"
         )
 
-    # Managers can access their directly assigned employees
+    # Managers can access their own records
+    # and records of assigned employees
     if current_user.role == "manager":
+
+        if current_user.employee_id == employee_id:
+            return
+
         employee = db.query(Employee).filter(
             Employee.employee_id == employee_id
         ).first()
 
-        if employee and employee.reporting_manager_id == current_user.employee_id:
+        if (
+            employee
+            and employee.reporting_manager_id == current_user.employee_id
+        ):
             return
 
         raise HTTPException(
@@ -62,8 +75,10 @@ def check_employee_access(
     )
 
 
-
+# --------------------------------------------------
 # 1. Get all WFH requests - Manager and HR
+# --------------------------------------------------
+
 @router.get(
     "/",
     response_model=list[WFHRequestResponse]
@@ -74,13 +89,14 @@ def get_all_wfh_requests(
     ),
     db: Session = Depends(get_db)
 ):
+
     requests = service.get_all_wfh_requests(db)
 
-    # HR can see all WFH requests
+    # HR sees all WFH requests
     if current_user.role == "hr":
         return requests
 
-    # Get only employees assigned to this manager
+    # Manager sees only assigned employees
     assigned_employee_ids = {
         employee_id
         for (employee_id,) in db.query(
@@ -97,7 +113,10 @@ def get_all_wfh_requests(
     ]
 
 
+# --------------------------------------------------
 # 2. Get WFH request by ID
+# --------------------------------------------------
+
 @router.get(
     "/{wfh_request_id}",
     response_model=WFHRequestResponse
@@ -107,12 +126,14 @@ def get_wfh_request_by_id(
     current_user: Employee = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+
     wfh_request = service.get_wfh_request_by_id(
         db,
         wfh_request_id
     )
 
     if wfh_request is None:
+
         raise HTTPException(
             status_code=404,
             detail="WFH request not found"
@@ -127,7 +148,10 @@ def get_wfh_request_by_id(
     return wfh_request
 
 
+# --------------------------------------------------
 # 3. Get employee WFH history
+# --------------------------------------------------
+
 @router.get(
     "/employee/{employee_id}",
     response_model=list[WFHRequestResponse]
@@ -137,17 +161,7 @@ def get_employee_wfh_requests(
     current_user: Employee = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    # Manager can view their own WFH requests
-    if (
-        current_user.role == "manager"
-        and current_user.employee_id == employee_id
-    ):
-        return service.get_employee_wfh_requests(
-            db,
-            employee_id
-        )
 
-    # Other access permissions remain unchanged
     check_employee_access(
         db,
         current_user,
@@ -160,8 +174,10 @@ def get_employee_wfh_requests(
     )
 
 
+# --------------------------------------------------
+# 4. Employee applies for WFH
+# --------------------------------------------------
 
-# 4. Create WFH request - Logged-in employee
 @router.post(
     "/",
     response_model=WFHRequestResponse,
@@ -172,7 +188,9 @@ def create_wfh_request(
     current_user: Employee = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+
     try:
+
         return service.create_wfh_request(
             db=db,
             employee_id=current_user.employee_id,
@@ -181,13 +199,17 @@ def create_wfh_request(
         )
 
     except ValueError as error:
+
         raise HTTPException(
             status_code=400,
             detail=str(error)
         )
 
 
-# 5. Approve or reject WFH request - Manager or HR
+# --------------------------------------------------
+# 5. Manager / HR review WFH request
+# --------------------------------------------------
+
 @router.put(
     "/{wfh_request_id}/review",
     response_model=WFHRequestResponse
@@ -200,13 +222,16 @@ def review_wfh_request(
     ),
     db: Session = Depends(get_db)
 ):
+
     try:
+
         wfh_request = service.get_wfh_request_by_id(
             db,
             wfh_request_id
         )
 
         if wfh_request is None:
+
             raise HTTPException(
                 status_code=404,
                 detail="WFH request not found"
@@ -222,18 +247,22 @@ def review_wfh_request(
             db=db,
             wfh_request_id=wfh_request_id,
             reviewer_id=current_user.employee_id,
+            reviewer_role=current_user.role,
             review_data=review_data
         )
 
     except ValueError as error:
+
         raise HTTPException(
             status_code=400,
             detail=str(error)
         )
 
 
+# --------------------------------------------------
+# 6. Apply WFH on behalf of an employee
+# --------------------------------------------------
 
-# 6. Apply WFH on behalf of an employee - Manager or HR
 @router.post(
     "/apply-on-behalf",
     response_model=WFHRequestResponse,
@@ -246,8 +275,9 @@ def create_wfh_on_behalf(
     ),
     db: Session = Depends(get_db)
 ):
+
     try:
-        # Check whether manager can access this employee
+
         check_employee_access(
             db,
             current_user,
@@ -263,6 +293,7 @@ def create_wfh_on_behalf(
         )
 
     except ValueError as error:
+
         raise HTTPException(
             status_code=400,
             detail=str(error)

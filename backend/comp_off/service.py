@@ -2,6 +2,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
@@ -16,25 +17,78 @@ from comp_off.schemas import (
 )
 
 
-# 1. Get all Comp Off requests
+# --------------------------------------------------
+# 0. Indian Standard Time (IST)
+# --------------------------------------------------
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def get_today_ist():
+    return datetime.now(IST).date()
+
+
+# --------------------------------------------------
+# 1. Expire unreviewed Comp Off requests
+# --------------------------------------------------
+
+def expire_pending_comp_off_requests(db: Session):
+
+    today = get_today_ist()
+
+    expired_count = db.query(CompOffRequest).filter(
+        CompOffRequest.status == "pending",
+        CompOffRequest.requested_date <= today
+    ).update(
+        {
+            CompOffRequest.status: "expired"
+        },
+        synchronize_session=False
+    )
+
+    if expired_count > 0:
+        db.commit()
+
+    return expired_count
+
+
+# --------------------------------------------------
+# 2. Get all Comp Off requests
+# --------------------------------------------------
+
 def get_all_comp_off_requests(db: Session):
+
+    expire_pending_comp_off_requests(db)
+
     return db.query(CompOffRequest).order_by(
         CompOffRequest.created_at.desc()
     ).all()
 
 
-# 2. Get Comp Off request by ID
+# --------------------------------------------------
+# 3. Get Comp Off request by ID
+# --------------------------------------------------
+
 def get_comp_off_request_by_id(
     db: Session,
     comp_off_request_id: int
 ):
+
+    expire_pending_comp_off_requests(db)
+
     return db.query(CompOffRequest).filter(
         CompOffRequest.comp_off_request_id == comp_off_request_id
     ).first()
 
 
-# 3. Get employee Comp Off requests
+# --------------------------------------------------
+# 4. Get employee Comp Off requests
+# --------------------------------------------------
+
 def get_employee_comp_off_requests(db: Session, employee_id: int):
+
+    expire_pending_comp_off_requests(db)
+
     return db.query(CompOffRequest).filter(
         CompOffRequest.employee_id == employee_id
     ).order_by(
@@ -42,14 +96,21 @@ def get_employee_comp_off_requests(db: Session, employee_id: int):
     ).all()
 
 
-# 4. Get employee Comp Off balance
+# --------------------------------------------------
+# 5. Get employee Comp Off balance
+# --------------------------------------------------
+
 def get_employee_comp_off_balance(db: Session, employee_id: int):
+
     return db.query(CompOffBalance).filter(
         CompOffBalance.employee_id == employee_id
     ).first()
 
 
-# 5. Create a Comp Off request with multiple worked dates
+# --------------------------------------------------
+# 6. Create a Comp Off request with multiple worked dates
+# --------------------------------------------------
+
 def create_comp_off_request(
     db: Session,
     employee_id: int,
@@ -57,30 +118,33 @@ def create_comp_off_request(
     request_data: CompOffRequestCreate
 ):
 
+    # Expire older requests first.
+    expire_pending_comp_off_requests(db)
+
     worked_dates = request_data.worked_dates
 
-    # At least one worked date is required
+    # At least one worked date is required.
     if not worked_dates:
         raise ValueError("Please select at least one worked date")
 
-    # Prevent duplicate dates in the same submission
+    # Prevent duplicate dates in the same submission.
     if len(worked_dates) != len(set(worked_dates)):
         raise ValueError("Duplicate worked dates are not allowed")
 
-    # Validate every worked date
+    # Validate every worked date.
     for worked_date in worked_dates:
 
-        # Worked date must be in the past
-        if worked_date >= date.today():
+        # Worked date must be in the past.
+        if worked_date >= get_today_ist():
             raise ValueError("Worked date must be in the past")
 
-        # Comp Off can only be requested for weekends
+        # Comp Off can only be requested for weekends.
         if worked_date.weekday() < 5:
             raise ValueError(
                 "Comp Off can only be requested for eligible weekly holidays"
             )
 
-        # Prevent duplicate pending or approved requests
+        # Prevent duplicate pending or approved requests.
         existing_request = db.query(CompOffRequest).filter(
             CompOffRequest.employee_id == employee_id,
             CompOffRequest.worked_date == worked_date,
@@ -92,12 +156,13 @@ def create_comp_off_request(
                 f"A Comp Off request already exists for {worked_date}"
             )
 
-    # Generate one batch ID for all selected dates
+    # Generate one batch ID for all selected dates.
     batch_id = str(uuid4())
 
     new_requests = []
 
     try:
+
         for worked_date in worked_dates:
 
             new_request = CompOffRequest(
@@ -105,7 +170,7 @@ def create_comp_off_request(
                 employee_id=employee_id,
                 worked_date=worked_date,
 
-                # Retained for compatibility with existing database column
+                # Retained for compatibility with existing database column.
                 requested_date=worked_date,
 
                 reason=request_data.reason,
@@ -129,7 +194,10 @@ def create_comp_off_request(
         raise
 
 
-# 6. Approve or reject an individual Comp Off request
+# --------------------------------------------------
+# 7. Approve or reject an individual Comp Off request
+# --------------------------------------------------
+
 def review_comp_off_request(
     db: Session,
     comp_off_request_id: int,
@@ -138,13 +206,23 @@ def review_comp_off_request(
 ):
 
     try:
-        # Lock the request to prevent simultaneous reviews
+
+        # Expire eligible requests before reviewing.
+        expire_pending_comp_off_requests(db)
+
+        # Lock the request to prevent simultaneous reviews.
         request = db.query(CompOffRequest).filter(
             CompOffRequest.comp_off_request_id == comp_off_request_id
         ).with_for_update().first()
 
         if request is None:
             return None
+
+        if request.status == "expired":
+            raise ValueError(
+                "This Comp Off request has expired because it was not "
+                "reviewed before the requested date"
+            )
 
         if request.status != "pending":
             raise ValueError(
@@ -158,7 +236,7 @@ def review_comp_off_request(
 
         if review_data.status == "approved":
 
-            # Lock employee balance
+            # Lock employee balance.
             balance = db.query(CompOffBalance).filter(
                 CompOffBalance.employee_id == request.employee_id
             ).with_for_update().first()
@@ -166,10 +244,10 @@ def review_comp_off_request(
             if balance is None:
                 raise ValueError("Comp Off balance not found")
 
-            # Add granted days
+            # Add granted days.
             balance.granted_days += request.requested_days
 
-            # Record the grant
+            # Record the grant.
             transaction = CompOffTransaction(
                 employee_id=request.employee_id,
                 transaction_type="granted",
@@ -183,7 +261,7 @@ def review_comp_off_request(
 
         request.status = review_data.status
         request.reviewed_by = reviewer_id
-        request.reviewed_at = datetime.now()
+        request.reviewed_at = datetime.now(IST)
         request.comments = review_data.comments
 
         db.commit()
@@ -196,7 +274,10 @@ def review_comp_off_request(
         raise
 
 
-# 7. Directly grant Comp Off
+# --------------------------------------------------
+# 8. Directly grant Comp Off
+# --------------------------------------------------
+
 def grant_comp_off(
     db: Session,
     created_by: int,
@@ -209,7 +290,8 @@ def grant_comp_off(
         )
 
     try:
-        # Lock employee balance
+
+        # Lock employee balance.
         balance = db.query(CompOffBalance).filter(
             CompOffBalance.employee_id == grant_data.employee_id
         ).with_for_update().first()
@@ -217,10 +299,10 @@ def grant_comp_off(
         if balance is None:
             raise ValueError("Comp Off balance not found")
 
-        # Update granted days
+        # Update granted days.
         balance.granted_days += grant_data.days
 
-        # Create transaction history
+        # Create transaction history.
         transaction = CompOffTransaction(
             employee_id=grant_data.employee_id,
             transaction_type="granted",
@@ -240,7 +322,10 @@ def grant_comp_off(
         raise
 
 
-# 8. Use Comp Off days
+# --------------------------------------------------
+# 9. Use Comp Off days
+# --------------------------------------------------
+
 def use_comp_off(
     db: Session,
     employee_id: int,
@@ -255,7 +340,8 @@ def use_comp_off(
         )
 
     try:
-        # Lock employee balance
+
+        # Lock employee balance.
         balance = db.query(CompOffBalance).filter(
             CompOffBalance.employee_id == employee_id
         ).with_for_update().first()
@@ -263,7 +349,7 @@ def use_comp_off(
         if balance is None:
             raise ValueError("Comp Off balance not found")
 
-        # Calculate available days
+        # Calculate available days.
         available_days = (
             balance.granted_days - balance.used_days
         )
@@ -273,10 +359,10 @@ def use_comp_off(
                 "Insufficient Comp Off balance"
             )
 
-        # Update used days
+        # Update used days.
         balance.used_days += days
 
-        # Record usage
+        # Record usage.
         transaction = CompOffTransaction(
             employee_id=employee_id,
             transaction_type="used",
@@ -296,7 +382,10 @@ def use_comp_off(
         raise
 
 
-# 9. Get employee Comp Off transaction history
+# --------------------------------------------------
+# 10. Get employee Comp Off transaction history
+# --------------------------------------------------
+
 def get_comp_off_transactions(db: Session, employee_id: int):
 
     return db.query(CompOffTransaction).filter(

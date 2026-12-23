@@ -12,8 +12,6 @@ import {
   CalendarDays,
   CheckCircle2,
   AlertCircle,
-  ChevronLeft,
-  ChevronRight,
   BriefcaseBusiness,
   Pencil,
   Mail,
@@ -35,6 +33,11 @@ import {
   type EmployeeLeaveBalance,
 } from '../../services/leaveService'
 
+import {
+  getTeamManagementDetails,
+  type TeamManagement,
+} from '../../services/teamService'
+
 interface EmployeeFormData {
   full_name: string
   email: string
@@ -45,14 +48,15 @@ interface EmployeeFormData {
 
 function HREmployees() {
   const [employees, setEmployees] = useState<Employee[]>([])
+  const [teams, setTeams] = useState<TeamManagement[]>([])
+
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [roleFilter, setRoleFilter] = useState('all')
+  const [teamFilter, setTeamFilter] = useState('all')
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-
- 
 
   // Edit employee
   const [showEditModal, setShowEditModal] = useState(false)
@@ -104,8 +108,19 @@ function HREmployees() {
     }
   }
 
+  // Fetch teams
+  const fetchTeams = async () => {
+    try {
+      const data = await getTeamManagementDetails()
+      setTeams(data)
+    } catch (err) {
+      console.error('Error fetching teams:', err)
+    }
+  }
+
   useEffect(() => {
     fetchEmployees()
+    fetchTeams()
   }, [])
 
   // Format date
@@ -206,7 +221,6 @@ function HREmployees() {
         }
       )
 
-      // Update the employee list with profile changes.
       setEmployees((previous) =>
         previous.map((employee) =>
           employee.employee_id === updatedEmployee.employee_id
@@ -218,12 +232,10 @@ function HREmployees() {
       // Step 2: Check whether employee status has changed.
       if (formData.is_active !== editEmployee.is_active) {
         if (formData.is_active) {
-          // Inactive → Active
           updatedEmployee = await activateEmployee(
             editEmployee.employee_id
           )
         } else {
-          // Active → Inactive
           updatedEmployee = await deactivateEmployee(
             editEmployee.employee_id
           )
@@ -332,11 +344,25 @@ function HREmployees() {
         roleFilter === 'all' ||
         employee.role === roleFilter
 
-      return matchesSearch && matchesStatus && matchesRole
+      const matchesTeam =
+        teamFilter === 'all' ||
+        (teamFilter === 'unassigned' && employee.team_id === null) ||
+        employee.team_id === Number(teamFilter)
+
+      return (
+        matchesSearch &&
+        matchesStatus &&
+        matchesRole &&
+        matchesTeam
+      )
     })
-  }, [employees, searchTerm, statusFilter, roleFilter])
-
-
+  }, [
+    employees,
+    searchTerm,
+    statusFilter,
+    roleFilter,
+    teamFilter,
+  ])
 
   // Summary cards
   const totalEmployees = employees.length
@@ -352,7 +378,6 @@ function HREmployees() {
   const totalManagers = employees.filter(
     (employee) => employee.role === 'manager'
   ).length
-
 
   // Export CSV
   const exportEmployees = () => {
@@ -538,6 +563,7 @@ function HREmployees() {
 
             <div className="flex flex-col gap-3 sm:flex-row">
 
+              {/* Search */}
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
@@ -549,6 +575,7 @@ function HREmployees() {
                 />
               </div>
 
+              {/* Role Filter */}
               <select
                 value={roleFilter}
                 onChange={(e) => setRoleFilter(e.target.value)}
@@ -559,6 +586,27 @@ function HREmployees() {
                 <option value="manager">Managers</option>
               </select>
 
+              {/* Team Filter */}
+              <select
+                value={teamFilter}
+                onChange={(e) => setTeamFilter(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#173b70]"
+              >
+                <option value="all">All Teams</option>
+
+                {teams.map((team) => (
+                  <option
+                    key={team.team_id}
+                    value={team.team_id}
+                  >
+                    {team.team_name}
+                  </option>
+                ))}
+
+                <option value="unassigned">Unassigned</option>
+              </select>
+
+              {/* Status Filter */}
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
@@ -602,6 +650,7 @@ function HREmployees() {
                 setSearchTerm('')
                 setStatusFilter('all')
                 setRoleFilter('all')
+                setTeamFilter('all')
               }}
               className="mt-4 text-sm font-medium text-[#173b70] hover:underline"
             >
@@ -609,132 +658,129 @@ function HREmployees() {
             </button>
           </div>
         ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1100px] text-left">
-                <thead className="bg-slate-50">
-                  <tr>
-                    {[
-                      'Employee',
-                      'Employee ID',
-                      'Designation',
-                      'Role',
-                      'Joining Date',
-                      'Leave Balance',
-                      'Status',
-                      'Actions',
-                    ].map((heading) => (
-                      <th
-                        key={heading}
-                        className="px-5 py-4 text-xs font-semibold uppercase tracking-wide text-slate-500"
-                      >
-                        {heading}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-
-                <tbody className="divide-y divide-slate-100">
-                  {filteredEmployees.map((employee) => (
-                    <tr
-                      key={employee.employee_id}
-                      className="transition hover:bg-slate-50"
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1100px] text-left">
+              <thead className="bg-slate-50">
+                <tr>
+                  {[
+                    'Employee',
+                    'Employee ID',
+                    'Designation',
+                    'Role',
+                    'Joining Date',
+                    'Leave Balance',
+                    'Status',
+                    'Actions',
+                  ].map((heading) => (
+                    <th
+                      key={heading}
+                      className="px-5 py-4 text-xs font-semibold uppercase tracking-wide text-slate-500"
                     >
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-50 text-sm font-semibold text-[#173b70]">
-                            {employee.full_name
-                              .split(' ')
-                              .map((part) => part[0])
-                              .slice(0, 2)
-                              .join('')
-                              .toUpperCase()}
-                          </div>
-
-                          <div>
-                            <p className="font-semibold text-slate-800">
-                              {employee.full_name}
-                            </p>
-                            <p className="mt-1 text-xs text-slate-500">
-                              {employee.email}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="px-5 py-4 text-sm font-medium text-slate-600">
-                        {employee.employee_code}
-                      </td>
-
-                      <td className="px-5 py-4 text-sm text-slate-600">
-                        {employee.designation || '—'}
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <span
-                          className={`inline-flex rounded-full px-3 py-1 text-xs font-medium ${
-                            employee.role === 'manager'
-                              ? 'bg-violet-100 text-violet-700'
-                              : 'bg-blue-100 text-blue-700'
-                          }`}
-                        >
-                          {employee.role === 'manager' ? 'Manager' : 'Employee'}
-                        </span>
-                      </td>
-
-                      <td className="px-5 py-4 text-sm text-slate-600">
-                        {formatDate(employee.joining_date)}
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <button
-                          onClick={() => openBalanceModal(employee)}
-                          className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-[#173b70] transition hover:bg-blue-100"
-                        >
-                          <Wallet className="h-4 w-4" />
-                          View Balance
-                        </button>
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
-                            employee.is_active
-                              ? 'bg-green-100 text-green-700'
-                              : 'bg-red-100 text-red-700'
-                          }`}
-                        >
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              employee.is_active
-                                ? 'bg-green-600'
-                                : 'bg-red-600'
-                            }`}
-                          />
-                          {employee.is_active ? 'Active' : 'Inactive'}
-                        </span>
-                      </td>
-
-                      {/* Actions */}
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => openEditModal(employee)}
-                            title="Edit employee"
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-[#173b70] transition hover:bg-blue-100"
-                          >
-                            <Pencil className="h-4 w-4" />
-                            Edit
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                      {heading}
+                    </th>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </tr>
+              </thead>
 
-          </>
+              <tbody className="divide-y divide-slate-100">
+                {filteredEmployees.map((employee) => (
+                  <tr
+                    key={employee.employee_id}
+                    className="transition hover:bg-slate-50"
+                  >
+                    <td className="px-5 py-4">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-50 text-sm font-semibold text-[#173b70]">
+                          {employee.full_name
+                            .split(' ')
+                            .map((part) => part[0])
+                            .slice(0, 2)
+                            .join('')
+                            .toUpperCase()}
+                        </div>
+
+                        <div>
+                          <p className="font-semibold text-slate-800">
+                            {employee.full_name}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {employee.email}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="px-5 py-4 text-sm font-medium text-slate-600">
+                      {employee.employee_code}
+                    </td>
+
+                    <td className="px-5 py-4 text-sm text-slate-600">
+                      {employee.designation || '—'}
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <span
+                        className={`inline-flex rounded-full px-3 py-1 text-xs font-medium ${
+                          employee.role === 'manager'
+                            ? 'bg-violet-100 text-violet-700'
+                            : 'bg-blue-100 text-blue-700'
+                        }`}
+                      >
+                        {employee.role === 'manager' ? 'Manager' : 'Employee'}
+                      </span>
+                    </td>
+
+                    <td className="px-5 py-4 text-sm text-slate-600">
+                      {formatDate(employee.joining_date)}
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <button
+                        onClick={() => openBalanceModal(employee)}
+                        className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-[#173b70] transition hover:bg-blue-100"
+                      >
+                        <Wallet className="h-4 w-4" />
+                        View Balance
+                      </button>
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
+                          employee.is_active
+                            ? 'bg-green-100 text-green-700'
+                            : 'bg-red-100 text-red-700'
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            employee.is_active
+                              ? 'bg-green-600'
+                              : 'bg-red-600'
+                          }`}
+                        />
+                        {employee.is_active ? 'Active' : 'Inactive'}
+                      </span>
+                    </td>
+
+                    {/* Actions */}
+                    <td className="px-5 py-4">
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => openEditModal(employee)}
+                          title="Edit employee"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-[#173b70] transition hover:bg-blue-100"
+                        >
+                          <Pencil className="h-4 w-4" />
+                          Edit
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
 

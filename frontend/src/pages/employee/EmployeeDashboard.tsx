@@ -95,7 +95,7 @@ const EmployeeDashboard = () => {
   const [compOffRequests, setCompOffRequests] = useState<CompOffRequest[]>([])
   const [compOffBalance, setCompOffBalance] = useState<CompOffBalance | null>(null)
 
-  // Calendar
+  // Company holiday calendar
   const [calendarMonth, setCalendarMonth] = useState(new Date())
   const [companyHolidays, setCompanyHolidays] = useState<CompanyHoliday[]>([])
 
@@ -200,10 +200,16 @@ const EmployeeDashboard = () => {
 
 
     if (leaveBalanceResult.status === 'fulfilled') {
+      console.log(
+        'MY LEAVE BALANCE API:',
+        leaveBalanceResult.value
+      )
+
       setLeaveBalances(leaveBalanceResult.value)
+
     } else {
       console.error(
-        'Failed to load employee leave balances:',
+        'LEAVE BALANCE API ERROR:',
         leaveBalanceResult.reason
       )
     }
@@ -265,7 +271,7 @@ const EmployeeDashboard = () => {
   // Comp-Off available balance
   const compOffAvailable = compOffBalance
     ? Number(compOffBalance.granted_days) -
-    Number(compOffBalance.used_days)
+      Number(compOffBalance.used_days)
     : 0
 
 
@@ -317,52 +323,7 @@ const EmployeeDashboard = () => {
     .sort((a, b) => a.start.localeCompare(b.start))
 
 
-  // Calendar markers
-  const calendarMarks: Record<string, string[]> = {}
-
-  const addMark = (date: string, colour: string) => {
-    const key = date.slice(0, 10)
-
-    calendarMarks[key] = calendarMarks[key] || []
-
-    if (!calendarMarks[key].includes(colour)) {
-      calendarMarks[key].push(colour)
-    }
-  }
-
-
-  // Add company holiday markers
-  companyHolidays.forEach((holiday) => {
-    addMark(holiday.holiday_date, 'bg-red-500')
-  })
-
-
-  // Add leave, WFH and Comp-Off markers
-  timeOffItems.forEach((item) => {
-
-    if (isInactive(item.status)) return
-
-    const pending = item.status.toLowerCase() === 'pending'
-
-    const colour = pending
-      ? 'bg-amber-500'
-      : item.kind === 'leave'
-        ? 'bg-green-600'
-        : item.kind === 'wfh'
-          ? 'bg-violet-500'
-          : 'bg-blue-600'
-
-    const cursor = new Date(`${item.start.slice(0, 10)}T00:00:00`)
-
-    const last = new Date(`${item.end.slice(0, 10)}T00:00:00`)
-
-    for (; cursor <= last; cursor.setDate(cursor.getDate() + 1)) {
-      addMark(getLocalDate(cursor), colour)
-    }
-
-  })
-
-
+  // Calendar calculations
   const calYear = calendarMonth.getFullYear()
   const calMonth = calendarMonth.getMonth()
 
@@ -477,7 +438,7 @@ const EmployeeDashboard = () => {
       <section className="mb-5 rounded-xl bg-[#173B70] p-7 text-white shadow-sm sm:p-8">
 
         <p className="text-xs font-medium tracking-wide text-blue-200">
-          TODAY'S attendance
+          TODAY'S ATTENDANCE
         </p>
 
         <div className="mt-4 flex flex-col justify-between gap-6 xl:flex-row xl:items-center">
@@ -620,77 +581,6 @@ const EmployeeDashboard = () => {
       </div>
 
 
-      {/* Leave balance breakdown */}
-      <section className="mb-7 rounded-xl border border-slate-200 bg-white shadow-sm">
-
-        <div className="border-b border-slate-200 px-6 py-5">
-          <h2 className="text-lg font-medium text-slate-900">
-            Leave balance details
-          </h2>
-
-          <p className="mt-1 text-sm text-slate-500">
-            Your available leave balance by leave type
-          </p>
-        </div>
-
-        {leaveBalances.length === 0 ? (
-
-          <div className="px-6 py-8 text-center text-sm text-slate-500">
-            No leave balance records available for this year.
-          </div>
-
-        ) : (
-
-          <div className="overflow-x-auto">
-
-            <table className="w-full min-w-[500px] text-left">
-
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-6 py-4 font-medium">Leave Type</th>
-                  <th className="px-6 py-4 font-medium">Allocated</th>
-                  <th className="px-6 py-4 font-medium">Used</th>
-                  <th className="px-6 py-4 font-medium">Available</th>
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-slate-100">
-
-                {leaveBalances.map((item) => (
-
-                  <tr key={item.leave_type_id}>
-
-                    <td className="px-6 py-4 text-sm font-medium text-slate-800">
-                      {item.leave_name}
-                    </td>
-
-                    <td className="px-6 py-4 text-sm text-slate-600">
-                      {Number(item.allocated_days)}
-                    </td>
-
-                    <td className="px-6 py-4 text-sm text-slate-600">
-                      {Number(item.used_days)}
-                    </td>
-
-                    <td className="px-6 py-4 text-sm font-semibold text-green-700">
-                      {Number(item.available_days)}
-                    </td>
-
-                  </tr>
-
-                ))}
-
-              </tbody>
-
-            </table>
-
-          </div>
-
-        )}
-
-      </section>
-
-
       {/* Quick actions */}
       <section className="mb-7">
 
@@ -729,7 +619,7 @@ const EmployeeDashboard = () => {
       </section>
 
 
-      {/* Upcoming time off + personal calendar */}
+      {/* Upcoming time off + company holiday calendar */}
       <div className="mb-7 grid grid-cols-1 gap-5 xl:grid-cols-[1.2fr_0.8fr]">
 
         <section className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -784,12 +674,13 @@ const EmployeeDashboard = () => {
                     <div className="flex min-w-0 items-center gap-4">
 
                       <div
-                        className={`shrink-0 rounded-lg p-2.5 ${item.kind === 'leave'
+                        className={`shrink-0 rounded-lg p-2.5 ${
+                          item.kind === 'leave'
                             ? 'bg-blue-50 text-blue-600'
                             : item.kind === 'wfh'
                               ? 'bg-violet-50 text-violet-600'
                               : 'bg-emerald-50 text-emerald-600'
-                          }`}
+                        }`}
                       >
 
                         {item.kind === 'comp-off' ? (
@@ -819,10 +710,11 @@ const EmployeeDashboard = () => {
 
 
                     <span
-                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium capitalize ${pending
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium capitalize ${
+                        pending
                           ? 'bg-amber-50 text-amber-700'
                           : 'bg-green-50 text-green-700'
-                        }`}
+                      }`}
                     >
                       <span className="h-1.5 w-1.5 rounded-full bg-current" />
                       {item.status}
@@ -841,14 +733,14 @@ const EmployeeDashboard = () => {
         </section>
 
 
-        {/* Personal calendar */}
+        {/* Company holiday calendar */}
         <section className="min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm">
 
           <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
 
             <div>
               <h2 className="text-lg font-medium text-slate-900">
-                Personal calendar
+                Company holiday calendar
               </h2>
 
               <p className="mt-1 text-sm text-slate-500">
@@ -881,13 +773,6 @@ const EmployeeDashboard = () => {
               >
                 <ChevronRight size={18} />
               </button>
-
-              <a
-                href="/employee/calendar"
-                className="ml-2 inline-flex items-center gap-1 text-sm font-medium text-blue-600 hover:underline"
-              >
-                View all
-              </a>
 
             </div>
 
@@ -924,12 +809,6 @@ const EmployeeDashboard = () => {
 
                 const isToday = dateString === todayString
 
-                const isWeekend =
-                  date.getDay() === 0 || date.getDay() === 6
-
-                const marks = calendarMarks[dateString] || []
-
-                // Find company holiday names for this date
                 const holidayNames = companyHolidays
                   .filter(
                     (holiday) =>
@@ -949,30 +828,21 @@ const EmployeeDashboard = () => {
                   >
 
                     <span
-                      title={holidayTitle || undefined}
-                      className={`flex h-8 w-8 items-center justify-center rounded-lg text-sm ${isToday
+                      className={`flex h-8 w-8 items-center justify-center rounded-lg text-sm ${
+                        isToday
                           ? 'bg-[#15396B] font-semibold text-white'
-                          : isWeekend
-                            ? 'text-slate-400'
+                          : holidayNames.length > 0
+                            ? 'bg-red-50 font-semibold text-red-600'
                             : 'text-slate-700'
-                        }`}
+                      }`}
                     >
                       {dayNumber}
                     </span>
 
 
-                    <span className="mt-0.5 flex h-1.5 gap-0.5">
-
-                      {marks.slice(0, 3).map((colour) => (
-
-                        <span
-                          key={colour}
-                          className={`h-1.5 w-1.5 rounded-full ${colour}`}
-                        />
-
-                      ))}
-
-                    </span>
+                    {holidayNames.length > 0 && (
+                      <span className="mt-0.5 h-1.5 w-1.5 rounded-full bg-red-500" />
+                    )}
 
                   </div>
 
@@ -987,29 +857,93 @@ const EmployeeDashboard = () => {
             <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-4 text-xs text-slate-600">
 
               <span className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-green-600" />
-                Approved leave
-              </span>
-
-              <span className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-violet-500" />
-                Approved WFH
-              </span>
-
-              <span className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-amber-500" />
-                Pending
-              </span>
-
-              <span className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-blue-600" />
-                Comp Off
-              </span>
-
-              <span className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-red-500" />
                 Company Holiday
               </span>
+
+              <span className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-[#15396B]" />
+                Today
+              </span>
+
+            </div>
+
+
+            {/* Holiday list for selected month */}
+            <div className="mt-5 border-t border-slate-100 pt-4">
+
+              <h3 className="mb-3 text-sm font-semibold text-slate-800">
+                Holidays this month
+              </h3>
+
+              {companyHolidays.filter(
+                (holiday) =>
+                  holiday.holiday_date.slice(0, 7) ===
+                  `${calYear}-${String(calMonth + 1).padStart(2, '0')}`
+              ).length === 0 ? (
+
+                <p className="py-3 text-sm text-slate-500">
+                  No company holidays this month.
+                </p>
+
+              ) : (
+
+                <div className="space-y-3">
+
+                  {companyHolidays
+                    .filter(
+                      (holiday) =>
+                        holiday.holiday_date.slice(0, 7) ===
+                        `${calYear}-${String(calMonth + 1).padStart(2, '0')}`
+                    )
+                    .sort((a, b) =>
+                      a.holiday_date.localeCompare(b.holiday_date)
+                    )
+                    .map((holiday) => (
+
+                      <div
+                        key={holiday.holiday_id}
+                        className="flex items-center gap-3"
+                      >
+
+                        <div className="flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-lg bg-red-50 text-red-600">
+
+                          <span className="text-sm font-semibold">
+                            {new Date(
+                              `${holiday.holiday_date.slice(0, 10)}T00:00:00`
+                            ).getDate()}
+                          </span>
+
+                          <span className="text-[9px] uppercase">
+                            {new Date(
+                              `${holiday.holiday_date.slice(0, 10)}T00:00:00`
+                            ).toLocaleDateString('en-IN', {
+                              month: 'short',
+                            })}
+                          </span>
+
+                        </div>
+
+
+                        <div className="min-w-0">
+
+                          <p className="text-sm font-medium text-slate-800">
+                            {holiday.holiday_name}
+                          </p>
+
+                          <p className="text-xs text-slate-500">
+                            {formatLongDate(holiday.holiday_date)}
+                          </p>
+
+                        </div>
+
+                      </div>
+
+                    ))}
+
+                </div>
+
+              )}
 
             </div>
 

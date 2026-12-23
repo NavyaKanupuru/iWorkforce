@@ -12,17 +12,9 @@ from decimal import Decimal
 class LeaveTypeCreate(BaseModel):
     leave_name: str
     description: Optional[str] = None
-
-    # HR decides default leave allocation
     default_days: int = Field(default=0, ge=0)
-
-    # Medical certificate settings
     requires_certificate: bool = False
-
-    certificate_after_days: Optional[int] = Field(
-        default=None,
-        ge=1
-    )
+    certificate_after_days: Optional[int] = Field(default=None, ge=1)
 
 
 class LeaveTypeResponse(BaseModel):
@@ -45,12 +37,7 @@ class LeaveBalanceCreate(BaseModel):
     employee_id: int
     leave_type_id: int
     leave_year: int
-
-    # HR controls individual employee allocation
-    allocated_days: Decimal = Field(
-        default=Decimal("0.00"),
-        ge=0
-    )
+    allocated_days: Decimal = Field(default=Decimal("0.00"), ge=0)
 
 
 class LeaveBalanceResponse(BaseModel):
@@ -74,14 +61,8 @@ class EmployeeLeaveBalanceResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# --------------------------------------------------
-# HR Leave Balance Update
-# --------------------------------------------------
-
 class LeaveBalanceUpdate(BaseModel):
-    allocated_days: Decimal = Field(
-        ge=0
-    )
+    allocated_days: Decimal = Field(ge=0)
 
 
 # --------------------------------------------------
@@ -90,16 +71,11 @@ class LeaveBalanceUpdate(BaseModel):
 
 class LeaveRequestCreate(BaseModel):
     leave_type_id: int
-
     start_date: date
     end_date: date
-
     total_days: Decimal = Field(gt=0)
-
     reason: Optional[str] = None
-
     medical_certificate_path: Optional[str] = None
-
     is_half_day: bool = False
 
     half_day_period: Optional[
@@ -108,7 +84,25 @@ class LeaveRequestCreate(BaseModel):
 
 
 # --------------------------------------------------
-# Leave Request Review
+# Manager Review
+# --------------------------------------------------
+
+class ManagerLeaveReview(BaseModel):
+    status: Literal["approved", "rejected"]
+    comments: Optional[str] = None
+
+
+# --------------------------------------------------
+# HR Final Review
+# --------------------------------------------------
+
+class HRLeaveReview(BaseModel):
+    status: Literal["approved", "rejected"]
+    comments: Optional[str] = None
+
+
+# --------------------------------------------------
+# Backward-compatible review schema
 # --------------------------------------------------
 
 class LeaveRequestReview(BaseModel):
@@ -137,14 +131,26 @@ class LeaveRequestResponse(BaseModel):
     half_day_period: Optional[str]
 
     reason: Optional[str]
-
     status: str
 
     applied_by: int
-    reviewed_by: Optional[int]
-    reviewed_at: Optional[datetime]
 
-    comments: Optional[str]
+    # Manager decision
+    manager_status: Optional[str] = None
+    manager_reviewed_by: Optional[int] = None
+    manager_reviewed_at: Optional[datetime] = None
+    manager_comments: Optional[str] = None
+
+    # HR decision
+    hr_status: Optional[str] = None
+    hr_reviewed_by: Optional[int] = None
+    hr_reviewed_at: Optional[datetime] = None
+    hr_comments: Optional[str] = None
+
+    # Existing fields
+    reviewed_by: Optional[int] = None
+    reviewed_at: Optional[datetime] = None
+    comments: Optional[str] = None
 
     medical_certificate_path: Optional[str]
 
@@ -158,19 +164,16 @@ class LeaveRequestResponse(BaseModel):
 class LeaveRequestOnBehalfCreate(BaseModel):
     employee_id: int
     leave_type_id: int
-
     start_date: date
     end_date: date
-
     reason: Optional[str] = None
-
     medical_certificate_path: Optional[str] = None
-
     is_half_day: bool = False
 
     half_day_period: Optional[
         Literal["first_half", "second_half"]
     ] = None
+
 
 # --------------------------------------------------
 # HR Leave Type Update
@@ -179,18 +182,9 @@ class LeaveRequestOnBehalfCreate(BaseModel):
 class LeaveTypeUpdate(BaseModel):
     leave_name: Optional[str] = None
     description: Optional[str] = None
-
-    default_days: Optional[int] = Field(
-        default=None,
-        ge=0
-    )
-
+    default_days: Optional[int] = Field(default=None, ge=0)
     requires_certificate: Optional[bool] = None
-
-    certificate_after_days: Optional[int] = Field(
-        default=None,
-        ge=1
-    )
+    certificate_after_days: Optional[int] = Field(default=None, ge=1)
 
 
 # --------------------------------------------------

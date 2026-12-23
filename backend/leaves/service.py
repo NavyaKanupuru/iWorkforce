@@ -2,6 +2,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from collections import defaultdict
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
@@ -14,13 +15,56 @@ from comp_off.comp_off_transactions import CompOffTransaction
 
 from leaves.schemas import (
     LeaveTypeCreate,
-    LeaveRequestReview
+    ManagerLeaveReview,
+    HRLeaveReview
 )
 
 
 HALF_DAY = Decimal("0.50")
 FULL_DAY = Decimal("1.00")
 ZERO = Decimal("0.00")
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+# --------------------------------------------------
+# Helper: Get current date in IST
+# --------------------------------------------------
+
+def get_today_ist():
+    return datetime.now(IST).date()
+
+
+# --------------------------------------------------
+# Automatically expire unreviewed leave requests
+# --------------------------------------------------
+
+def expire_pending_leave_requests(db: Session):
+
+    today = get_today_ist()
+
+    try:
+
+        expired_count = db.query(LeaveRequest).filter(
+            LeaveRequest.status == "pending",
+            LeaveRequest.start_date <= today,
+            LeaveRequest.manager_status.is_(None),
+            LeaveRequest.hr_status.is_(None)
+        ).update(
+            {
+                LeaveRequest.status: "expired"
+            },
+            synchronize_session=False
+        )
+
+        if expired_count > 0:
+            db.commit()
+
+        return expired_count
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 # --------------------------------------------------
@@ -102,6 +146,65 @@ def calculate_yearly_working_days(start_date: date, end_date: date):
         current_date += timedelta(days=1)
 
     return yearly_days
+
+
+# --------------------------------------------------
+# Helper: Automatically create missing CL and SL balances
+# --------------------------------------------------
+
+def ensure_employee_leave_balances(
+    db: Session,
+    employee_id: int,
+    leave_year: int
+):
+
+    try:
+
+        leave_types = db.query(LeaveType).filter(
+            LeaveType.is_active == True
+        ).all()
+
+        existing_balances = db.query(LeaveBalance).filter(
+            LeaveBalance.employee_id == employee_id,
+            LeaveBalance.leave_year == leave_year
+        ).all()
+
+        existing_type_ids = {
+            balance.leave_type_id
+            for balance in existing_balances
+        }
+
+        new_balances = []
+
+        for leave_type in leave_types:
+
+            if not is_supported_leave_type(leave_type):
+                continue
+
+            if leave_type.leave_type_id in existing_type_ids:
+                continue
+
+            default_days = Decimal(
+                str(leave_type.default_days or 0)
+            )
+
+            new_balance = LeaveBalance(
+                employee_id=employee_id,
+                leave_type_id=leave_type.leave_type_id,
+                leave_year=leave_year,
+                allocated_days=default_days,
+                used_days=ZERO
+            )
+
+            new_balances.append(new_balance)
+
+        if new_balances:
+            db.add_all(new_balances)
+            db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 # --------------------------------------------------
@@ -271,6 +374,12 @@ def get_employee_leave_balances(
     leave_year: int
 ):
 
+    ensure_employee_leave_balances(
+        db,
+        employee_id,
+        leave_year
+    )
+
     return db.query(LeaveBalance).filter(
         LeaveBalance.employee_id == employee_id,
         LeaveBalance.leave_year == leave_year
@@ -286,6 +395,12 @@ def get_employee_leave_balance_details(
     employee_id: int,
     leave_year: int
 ):
+
+    ensure_employee_leave_balances(
+        db,
+        employee_id,
+        leave_year
+    )
 
     balances = db.query(
         LeaveBalance,
@@ -380,6 +495,8 @@ def update_employee_leave_balance(
 
 def get_all_leave_requests(db: Session):
 
+    expire_pending_leave_requests(db)
+
     return db.query(LeaveRequest).order_by(
         LeaveRequest.created_at.desc()
     ).all()
@@ -391,6 +508,8 @@ def get_all_leave_requests(db: Session):
 
 def get_leave_request_by_id(db: Session, leave_request_id: int):
 
+    expire_pending_leave_requests(db)
+
     return db.query(LeaveRequest).filter(
         LeaveRequest.leave_request_id == leave_request_id
     ).first()
@@ -401,6 +520,8 @@ def get_leave_request_by_id(db: Session, leave_request_id: int):
 # --------------------------------------------------
 
 def get_employee_leave_requests(db: Session, employee_id: int):
+
+    expire_pending_leave_requests(db)
 
     return db.query(LeaveRequest).filter(
         LeaveRequest.employee_id == employee_id
@@ -421,11 +542,10 @@ def create_leave_request(
     allow_today: bool = False
 ):
 
-    today = date.today()
+    today = get_today_ist()
 
     try:
 
-        # Validate leave dates
         if leave_data.start_date > leave_data.end_date:
             raise ValueError("Start date cannot be after end date")
 
@@ -437,13 +557,11 @@ def create_leave_request(
                 "Employees can request leave only for future dates"
             )
 
-        # Leave requests must be within the same calendar year
         if leave_data.start_date.year != leave_data.end_date.year:
             raise ValueError(
                 "Leave requests must be within the same calendar year"
             )
 
-        # Validate leave type
         leave_type = get_leave_type_by_id(
             db,
             leave_data.leave_type_id
@@ -460,7 +578,6 @@ def create_leave_request(
         is_half_day = getattr(leave_data, "is_half_day", False)
         half_day_period = getattr(leave_data, "half_day_period", None)
 
-        # Validate half-day selection
         if is_half_day:
 
             if not allows_half_day(leave_type):
@@ -503,7 +620,6 @@ def create_leave_request(
                     "Selected dates contain no working days"
                 )
 
-        # Check for overlapping leave requests
         overlapping_request = db.query(LeaveRequest).filter(
             LeaveRequest.employee_id == employee_id,
             LeaveRequest.status.in_(["pending", "approved"]),
@@ -518,8 +634,12 @@ def create_leave_request(
 
         leave_year = leave_data.start_date.year
 
-        # Check ordinary leave balance exists.
-        # Comp-Off availability is checked during approval.
+        ensure_employee_leave_balances(
+            db,
+            employee_id,
+            leave_year
+        )
+
         balance = db.query(LeaveBalance).filter(
             LeaveBalance.employee_id == employee_id,
             LeaveBalance.leave_type_id == leave_data.leave_type_id,
@@ -531,7 +651,6 @@ def create_leave_request(
                 f"Leave balance not found for year {leave_year}"
             )
 
-        # Create pending leave request
         new_request = LeaveRequest(
             employee_id=employee_id,
             leave_type_id=leave_data.leave_type_id,
@@ -562,17 +681,19 @@ def create_leave_request(
 
 
 # --------------------------------------------------
-# 13. Approve or reject leave request
+# 13. Manager review
 # --------------------------------------------------
 
-def review_leave_request(
+def manager_review_leave_request(
     db: Session,
     leave_request_id: int,
-    review_data: LeaveRequestReview,
+    review_data: ManagerLeaveReview,
     reviewer_id: int
 ):
 
     try:
+
+        expire_pending_leave_requests(db)
 
         leave_request = db.query(LeaveRequest).filter(
             LeaveRequest.leave_request_id == leave_request_id
@@ -586,155 +707,232 @@ def review_leave_request(
                 "Only pending leave requests can be reviewed"
             )
 
-        if review_data.status == "approved":
-
-            # Validate leave type
-            leave_type = get_leave_type_by_id(
-                db,
-                leave_request.leave_type_id
+        if leave_request.manager_status is not None:
+            raise ValueError(
+                "Manager has already reviewed this leave request"
             )
 
-            if leave_type is None or not leave_type.is_active:
-                raise ValueError("Invalid or inactive leave type")
+        if leave_request.hr_status is not None:
+            raise ValueError(
+                "HR has already reviewed this leave request"
+            )
 
-            if not is_supported_leave_type(leave_type):
-                raise ValueError(
-                    "Only Casual Leave and Sick Leave are supported"
-                )
+        leave_request.manager_status = review_data.status
+        leave_request.manager_reviewed_by = reviewer_id
+        leave_request.manager_reviewed_at = datetime.now(IST)
+        leave_request.manager_comments = review_data.comments
 
-            # Validate medical certificate
-            if (
-                leave_type.requires_certificate
-                and not leave_request.medical_certificate_path
-                and leave_type.certificate_after_days is not None
-                and leave_request.total_days > (
-                    Decimal(str(leave_type.certificate_after_days))
-                )
-            ):
-                raise ValueError(
-                    "Medical certificate is required for this leave type"
-                )
+        db.commit()
+        db.refresh(leave_request)
 
-            requested_days = Decimal(str(leave_request.total_days))
+        return leave_request
 
-            leave_year = leave_request.start_date.year
+    except Exception:
+        db.rollback()
+        raise
 
-            # Lock ordinary leave balance
-            balance = db.query(LeaveBalance).filter(
-                LeaveBalance.employee_id == leave_request.employee_id,
-                LeaveBalance.leave_type_id == leave_request.leave_type_id,
-                LeaveBalance.leave_year == leave_year
-            ).with_for_update().first()
 
-            if balance is None:
-                raise ValueError(
-                    f"Leave balance not found for year {leave_year}"
-                )
+# --------------------------------------------------
+# 14. Apply leave balance deductions after HR approval
+# --------------------------------------------------
 
-            available_leave_days = max(
-                Decimal(str(balance.allocated_days))
-                - Decimal(str(balance.used_days)),
+def apply_approved_leave_balance_deductions(
+    db: Session,
+    leave_request: LeaveRequest,
+    reviewer_id: int
+):
+
+    leave_type = get_leave_type_by_id(
+        db,
+        leave_request.leave_type_id
+    )
+
+    if leave_type is None or not leave_type.is_active:
+        raise ValueError("Invalid or inactive leave type")
+
+    if not is_supported_leave_type(leave_type):
+        raise ValueError(
+            "Only Casual Leave and Sick Leave are supported"
+        )
+
+    if (
+        leave_type.requires_certificate
+        and not leave_request.medical_certificate_path
+        and leave_type.certificate_after_days is not None
+        and leave_request.total_days > (
+            Decimal(str(leave_type.certificate_after_days))
+        )
+    ):
+        raise ValueError(
+            "Medical certificate is required for this leave type"
+        )
+
+    requested_days = Decimal(str(leave_request.total_days))
+
+    leave_year = leave_request.start_date.year
+
+    ensure_employee_leave_balances(
+        db,
+        leave_request.employee_id,
+        leave_year
+    )
+
+    balance = db.query(LeaveBalance).filter(
+        LeaveBalance.employee_id == leave_request.employee_id,
+        LeaveBalance.leave_type_id == leave_request.leave_type_id,
+        LeaveBalance.leave_year == leave_year
+    ).with_for_update().first()
+
+    if balance is None:
+        raise ValueError(
+            f"Leave balance not found for year {leave_year}"
+        )
+
+    available_leave_days = max(
+        Decimal(str(balance.allocated_days))
+        - Decimal(str(balance.used_days)),
+        ZERO
+    )
+
+    comp_off_days_used = ZERO
+    leave_balance_days_used = ZERO
+
+    if is_casual_leave(leave_type):
+
+        comp_balance = db.query(CompOffBalance).filter(
+            CompOffBalance.employee_id == leave_request.employee_id
+        ).with_for_update().first()
+
+        if comp_balance is not None:
+
+            available_comp_off = max(
+                Decimal(str(comp_balance.granted_days))
+                - Decimal(str(comp_balance.used_days)),
                 ZERO
             )
 
-            comp_off_days_used = ZERO
-            leave_balance_days_used = ZERO
-
-            # CASUAL LEAVE:
-            # Use Comp-Off first, then Casual Leave balance.
-            if is_casual_leave(leave_type):
-
-                comp_balance = db.query(CompOffBalance).filter(
-                    CompOffBalance.employee_id == leave_request.employee_id
-                ).with_for_update().first()
-
-                if comp_balance is not None:
-
-                    available_comp_off = max(
-                        Decimal(str(comp_balance.granted_days))
-                        - Decimal(str(comp_balance.used_days)),
-                        ZERO
-                    )
-
-                    comp_off_days_used = min(
-                        requested_days,
-                        available_comp_off
-                    )
-
-                    # Deduct Comp-Off balance
-                    if comp_off_days_used > ZERO:
-
-                        comp_balance.used_days = (
-                            Decimal(str(comp_balance.used_days))
-                            + comp_off_days_used
-                        )
-
-                        # Record Comp-Off usage
-                        transaction = CompOffTransaction(
-                            employee_id=leave_request.employee_id,
-                            transaction_type="used",
-                            days=comp_off_days_used,
-                            reason=(
-                                f"Comp-Off used for Casual Leave request "
-                                f"#{leave_request.leave_request_id}"
-                            ),
-                            created_by=reviewer_id
-                        )
-
-                        db.add(transaction)
-
-                # Remaining days use Casual Leave balance
-                remaining_days = (
-                    requested_days - comp_off_days_used
-                )
-
-                leave_balance_days_used = min(
-                    remaining_days,
-                    available_leave_days
-                )
-
-            # SICK LEAVE:
-            # Use Sick Leave balance only.
-            elif is_sick_leave(leave_type):
-
-                leave_balance_days_used = min(
-                    requested_days,
-                    available_leave_days
-                )
-
-            # Deduct ordinary leave balance
-            balance.used_days = (
-                Decimal(str(balance.used_days))
-                + leave_balance_days_used
+            comp_off_days_used = min(
+                requested_days,
+                available_comp_off
             )
 
-            # Calculate paid days and LOP
-            paid_days = (
-                comp_off_days_used + leave_balance_days_used
+            if comp_off_days_used > ZERO:
+
+                comp_balance.used_days = (
+                    Decimal(str(comp_balance.used_days))
+                    + comp_off_days_used
+                )
+
+                transaction = CompOffTransaction(
+                    employee_id=leave_request.employee_id,
+                    transaction_type="used",
+                    days=comp_off_days_used,
+                    reason=(
+                        f"Comp-Off used for Casual Leave request "
+                        f"#{leave_request.leave_request_id}"
+                    ),
+                    created_by=reviewer_id
+                )
+
+                db.add(transaction)
+
+        remaining_days = (
+            requested_days - comp_off_days_used
+        )
+
+        leave_balance_days_used = min(
+            remaining_days,
+            available_leave_days
+        )
+
+    elif is_sick_leave(leave_type):
+
+        leave_balance_days_used = min(
+            requested_days,
+            available_leave_days
+        )
+
+    balance.used_days = (
+        Decimal(str(balance.used_days))
+        + leave_balance_days_used
+    )
+
+    paid_days = (
+        comp_off_days_used + leave_balance_days_used
+    )
+
+    lop_days = requested_days - paid_days
+
+    leave_request.comp_off_days_used = comp_off_days_used
+    leave_request.leave_balance_days_used = (
+        leave_balance_days_used
+    )
+
+    leave_request.paid_days = paid_days
+    leave_request.lop_days = lop_days
+
+
+# --------------------------------------------------
+# 15. HR final review
+# --------------------------------------------------
+
+def hr_review_leave_request(
+    db: Session,
+    leave_request_id: int,
+    review_data: HRLeaveReview,
+    reviewer_id: int
+):
+
+    try:
+
+        expire_pending_leave_requests(db)
+
+        leave_request = db.query(LeaveRequest).filter(
+            LeaveRequest.leave_request_id == leave_request_id
+        ).with_for_update().first()
+
+        if leave_request is None:
+            raise ValueError("Leave request not found")
+
+        if leave_request.status != "pending":
+            raise ValueError(
+                "Only pending leave requests can receive HR review"
             )
 
-            lop_days = requested_days - paid_days
-
-            # Save exact deduction breakdown
-            leave_request.comp_off_days_used = comp_off_days_used
-            leave_request.leave_balance_days_used = (
-                leave_balance_days_used
+        if leave_request.manager_status is None:
+            raise ValueError(
+                "Manager must review this leave request first"
             )
 
-            leave_request.paid_days = paid_days
-            leave_request.lop_days = lop_days
+        if leave_request.hr_status is not None:
+            raise ValueError(
+                "HR has already reviewed this leave request"
+            )
+
+        if review_data.status == "approved":
+
+            apply_approved_leave_balance_deductions(
+                db,
+                leave_request,
+                reviewer_id
+            )
 
         else:
 
-            # Rejected requests do not consume any balance
             leave_request.paid_days = ZERO
             leave_request.lop_days = ZERO
             leave_request.comp_off_days_used = ZERO
             leave_request.leave_balance_days_used = ZERO
 
+        leave_request.hr_status = review_data.status
+        leave_request.hr_reviewed_by = reviewer_id
+        leave_request.hr_reviewed_at = datetime.now(IST)
+        leave_request.hr_comments = review_data.comments
+
         leave_request.status = review_data.status
+
         leave_request.reviewed_by = reviewer_id
-        leave_request.reviewed_at = datetime.now()
+        leave_request.reviewed_at = datetime.now(IST)
         leave_request.comments = review_data.comments
 
         db.commit()
@@ -748,7 +946,7 @@ def review_leave_request(
 
 
 # --------------------------------------------------
-# 14. Cancel an employee leave request
+# 16. Cancel an employee leave request
 # --------------------------------------------------
 
 def cancel_leave_request(
@@ -758,6 +956,8 @@ def cancel_leave_request(
 ):
 
     try:
+
+        expire_pending_leave_requests(db)
 
         leave_request = db.query(LeaveRequest).filter(
             LeaveRequest.leave_request_id == leave_request_id,
@@ -772,7 +972,6 @@ def cancel_leave_request(
                 "Only pending or approved leave requests can be cancelled"
             )
 
-        # Restore balances only for approved requests
         if leave_request.status == "approved":
 
             comp_off_days_used = Decimal(
@@ -783,7 +982,6 @@ def cancel_leave_request(
                 str(leave_request.leave_balance_days_used or ZERO)
             )
 
-            # Restore Comp-Off portion
             if comp_off_days_used > ZERO:
 
                 comp_balance = db.query(CompOffBalance).filter(
@@ -805,7 +1003,6 @@ def cancel_leave_request(
                     current_used - comp_off_days_used
                 )
 
-                # Record Comp-Off restoration
                 transaction = CompOffTransaction(
                     employee_id=employee_id,
                     transaction_type="restored",
@@ -819,7 +1016,6 @@ def cancel_leave_request(
 
                 db.add(transaction)
 
-            # Restore Casual Leave or Sick Leave portion
             if leave_balance_days_used > ZERO:
 
                 leave_year = leave_request.start_date.year

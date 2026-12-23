@@ -26,7 +26,8 @@ from leaves.schemas import (
     EmployeeLeaveBalanceResponse,
     LeaveBalanceUpdate,
     LeaveRequestCreate,
-    LeaveRequestReview,
+    ManagerLeaveReview,
+    HRLeaveReview,
     LeaveRequestResponse,
     LeaveRequestOnBehalfCreate
 )
@@ -65,15 +66,18 @@ MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
 # Helper: Check employee access
 # --------------------------------------------------
 
+
 def check_employee_access(
     db: Session,
     current_user: Employee,
     employee_id: int
 ):
 
+    # HR can access all employee records
     if current_user.role == "hr":
         return
 
+    # Employee can access only their own records
     if current_user.role == "employee":
 
         if current_user.employee_id == employee_id:
@@ -84,7 +88,12 @@ def check_employee_access(
             detail="You can only access your own records"
         )
 
+    # Manager can access their own records
+    # and records of their assigned employees
     if current_user.role == "manager":
+
+        if current_user.employee_id == employee_id:
+            return
 
         employee = db.query(Employee).filter(
             Employee.employee_id == employee_id
@@ -98,13 +107,14 @@ def check_employee_access(
 
         raise HTTPException(
             status_code=403,
-            detail="You can only access your assigned employees"
+            detail="You can only access your own records and your assigned employees' records"
         )
 
     raise HTTPException(
         status_code=403,
         detail="You do not have permission"
     )
+
 
 
 # --------------------------------------------------
@@ -319,15 +329,13 @@ def update_employee_leave_balance(
         )
 
     try:
-        balance = service.update_employee_leave_balance(
+        return service.update_employee_leave_balance(
             db=db,
             employee_id=employee_id,
             leave_type_id=leave_type_id,
             leave_year=leave_year,
             allocated_days=balance_data.allocated_days
         )
-
-        return balance
 
     except ValueError as error:
         raise HTTPException(
@@ -341,7 +349,8 @@ def update_employee_leave_balance(
 # ==================================================
 
 
-# 9. Get all leave requests - HR and Manager
+# 9. Get leave requests awaiting the logged-in
+# manager's review OR HR's final review
 @router.get(
     "/requests",
     response_model=list[LeaveRequestResponse],
@@ -352,24 +361,29 @@ def get_all_leave_requests(
     db: Session = Depends(get_db)
 ):
 
-    # HR can view all company leave requests
+    # HR sees requests already reviewed by a manager
+    # but not yet reviewed by HR.
     if current_user.role == "hr":
-        return service.get_all_leave_requests(db)
 
-    # Manager can view requests from assigned employees
-    assigned_employee_ids = db.query(
-        Employee.employee_id
+        return db.query(LeaveRequest).filter(
+            LeaveRequest.status == "pending",
+            LeaveRequest.manager_status.isnot(None),
+            LeaveRequest.hr_status.is_(None)
+        ).order_by(
+            LeaveRequest.created_at.desc()
+        ).all()
+
+    # Manager sees only requests from assigned employees
+    # that have not yet received a manager decision.
+    return db.query(LeaveRequest).join(
+        Employee,
+        LeaveRequest.employee_id == Employee.employee_id
     ).filter(
-        Employee.reporting_manager_id == current_user.employee_id
-    ).all()
-
-    employee_ids = {
-        employee_id
-        for (employee_id,) in assigned_employee_ids
-    }
-
-    return db.query(LeaveRequest).filter(
-        LeaveRequest.employee_id.in_(employee_ids)
+        Employee.reporting_manager_id == current_user.employee_id,
+        LeaveRequest.status == "pending",
+        LeaveRequest.manager_status.is_(None)
+    ).order_by(
+        LeaveRequest.created_at.desc()
     ).all()
 
 
@@ -414,16 +428,6 @@ def get_employee_leave_requests(
     current_user: Employee = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-
-    # Manager can view their own leave history
-    if (
-        current_user.role == "manager"
-        and current_user.employee_id == employee_id
-    ):
-        return service.get_employee_leave_requests(
-            db,
-            employee_id
-        )
 
     check_employee_access(
         db,
@@ -527,7 +531,6 @@ async def upload_medical_certificate(
             detail="Leave request not found"
         )
 
-    # Check upload permission
     if current_user.role == "employee":
 
         if current_user.employee_id != leave_request.employee_id:
@@ -641,7 +644,6 @@ async def upload_medical_certificate(
     finally:
         await file.close()
 
-    # Delete old certificate after successful replacement
     if old_filename and old_filename != filename:
 
         old_path = UPLOAD_DIR / Path(old_filename).name
@@ -714,21 +716,20 @@ def view_medical_certificate(
 
 
 # ==================================================
-# 5. APPROVE / REJECT / CANCEL LEAVE
+# 5. TWO-STAGE LEAVE APPROVAL
 # ==================================================
 
 
-# 16. Approve or reject leave request - Manager or HR
+# 16. Manager review - Manager only
 @router.put(
-    "/requests/{leave_request_id}/review",
-    response_model=LeaveRequestResponse
+    "/requests/{leave_request_id}/manager-review",
+    response_model=LeaveRequestResponse,
+    dependencies=[Depends(require_roles("manager"))]
 )
-def review_leave_request(
+def manager_review_leave_request(
     leave_request_id: int,
-    review_data: LeaveRequestReview,
-    current_user: Employee = Depends(
-        require_roles("manager", "hr")
-    ),
+    review_data: ManagerLeaveReview,
+    current_user: Employee = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
 
@@ -743,14 +744,20 @@ def review_leave_request(
             detail="Leave request not found"
         )
 
-    check_employee_access(
-        db,
-        current_user,
-        leave_request.employee_id
-    )
+    # Only the employee's assigned manager can review.
+    employee = db.query(Employee).filter(
+        Employee.employee_id == leave_request.employee_id,
+        Employee.reporting_manager_id == current_user.employee_id
+    ).first()
+
+    if employee is None:
+        raise HTTPException(
+            status_code=403,
+            detail="You can review leave requests only for your assigned employees"
+        )
 
     try:
-        return service.review_leave_request(
+        return service.manager_review_leave_request(
             db=db,
             leave_request_id=leave_request_id,
             reviewer_id=current_user.employee_id,
@@ -764,7 +771,51 @@ def review_leave_request(
         )
 
 
-# 17. Cancel leave request - Employee only
+# 17. HR final review - HR only
+@router.put(
+    "/requests/{leave_request_id}/hr-review",
+    response_model=LeaveRequestResponse,
+    dependencies=[Depends(require_roles("hr"))]
+)
+def hr_review_leave_request(
+    leave_request_id: int,
+    review_data: HRLeaveReview,
+    current_user: Employee = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+
+    leave_request = service.get_leave_request_by_id(
+        db,
+        leave_request_id
+    )
+
+    if leave_request is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Leave request not found"
+        )
+
+    try:
+        return service.hr_review_leave_request(
+            db=db,
+            leave_request_id=leave_request_id,
+            reviewer_id=current_user.employee_id,
+            review_data=review_data
+        )
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+
+# ==================================================
+# 6. CANCEL LEAVE
+# ==================================================
+
+
+# 18. Cancel leave request - Employee only
 @router.put(
     "/requests/{leave_request_id}/cancel",
     response_model=LeaveRequestResponse

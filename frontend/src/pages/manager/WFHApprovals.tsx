@@ -1,3 +1,4 @@
+
 import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../hooks/useAuth'
 
@@ -16,7 +17,7 @@ type EmployeeWithManager = Employee & {
   reporting_manager_id?: number | null
 }
 
-type TabType = 'all' | 'pending' | 'approved' | 'rejected'
+type TabType = 'all' | 'pending' | 'approved' | 'rejected' | 'expired'
 
 const WFHApprovals = () => {
   const { user } = useAuth()
@@ -53,7 +54,6 @@ const WFHApprovals = () => {
           employee.employee_id !== user.employee_id
       )
 
-      // Get IDs of assigned team members.
       const teamEmployeeIds = new Set(
         teamEmployees.map(employee => employee.employee_id)
       )
@@ -100,6 +100,10 @@ const WFHApprovals = () => {
     request => request.status === 'rejected'
   ).length
 
+  const expiredCount = requests.filter(
+    request => request.status === 'expired'
+  ).length
+
   const filteredRequests = requests.filter(request => {
     if (activeTab === 'all') return true
     return request.status === activeTab
@@ -109,6 +113,16 @@ const WFHApprovals = () => {
     requestId: number,
     status: 'approved' | 'rejected'
   ) => {
+    const selectedRequest = requests.find(
+      request => request.wfh_request_id === requestId
+    )
+
+    // Prevent reviewing expired requests.
+    if (!selectedRequest || selectedRequest.status !== 'pending') {
+      setError('This WFH request is no longer available for review.')
+      return
+    }
+
     try {
       setReviewingId(requestId)
       setError('')
@@ -157,11 +171,36 @@ const WFHApprovals = () => {
     )
   }
 
+  const getStatusLabel = (status: string) => {
+    if (status === 'expired') return 'Expired – Not Reviewed'
+    return status.charAt(0).toUpperCase() + status.slice(1)
+  }
+
+  const getStatusStyle = (status: string) => {
+    switch (status) {
+      case 'pending':
+        return 'bg-amber-100 text-amber-700'
+
+      case 'approved':
+        return 'bg-green-100 text-green-700'
+
+      case 'rejected':
+        return 'bg-red-100 text-red-700'
+
+      case 'expired':
+        return 'bg-slate-200 text-slate-700'
+
+      default:
+        return 'bg-slate-100 text-slate-600'
+    }
+  }
+
   const tabs: { label: string; value: TabType; count: number }[] = [
     { label: 'All Requests', value: 'all', count: requests.length },
     { label: 'Pending', value: 'pending', count: pendingCount },
     { label: 'Approved', value: 'approved', count: approvedCount },
     { label: 'Rejected', value: 'rejected', count: rejectedCount },
+    { label: 'Expired', value: 'expired', count: expiredCount },
   ]
 
   return (
@@ -201,7 +240,8 @@ const WFHApprovals = () => {
       )}
 
       {/* Summary cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-sm text-slate-500">Total Requests</p>
           <h2 className="mt-2 text-3xl font-bold text-slate-800">
@@ -229,6 +269,14 @@ const WFHApprovals = () => {
             {rejectedCount}
           </h2>
         </div>
+
+        <div className="rounded-xl border border-slate-200 bg-slate-100 p-5">
+          <p className="text-sm text-slate-600">Expired</p>
+          <h2 className="mt-2 text-3xl font-bold text-slate-700">
+            {expiredCount}
+          </h2>
+        </div>
+
       </div>
 
       {/* Tabs */}
@@ -270,6 +318,7 @@ const WFHApprovals = () => {
           filteredRequests.map(request => {
             const employee = employeeMap.get(request.employee_id)
             const isPending = request.status === 'pending'
+            const isExpired = request.status === 'expired'
 
             return (
               <div
@@ -291,15 +340,9 @@ const WFHApprovals = () => {
                   </div>
 
                   <span
-                    className={`w-fit rounded-full px-3 py-1 text-xs font-semibold capitalize ${
-                      request.status === 'pending'
-                        ? 'bg-amber-100 text-amber-700'
-                        : request.status === 'approved'
-                          ? 'bg-green-100 text-green-700'
-                          : 'bg-red-100 text-red-700'
-                    }`}
+                    className={`w-fit rounded-full px-3 py-1 text-xs font-semibold ${getStatusStyle(request.status)}`}
                   >
-                    {request.status}
+                    {getStatusLabel(request.status)}
                   </span>
                 </div>
 
@@ -343,6 +386,20 @@ const WFHApprovals = () => {
                   </div>
                 )}
 
+                {/* Expired request information */}
+                {isExpired && (
+                  <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <p className="text-sm font-medium text-slate-700">
+                      Expired – Not Reviewed
+                    </p>
+                    <p className="mt-1 text-sm text-slate-500">
+                      This request was not reviewed before the requested start
+                      date. Manager approval is no longer available.
+                    </p>
+                  </div>
+                )}
+
+                {/* Manager review actions - pending only */}
                 {isPending && (
                   <div className="mt-5 border-t border-slate-100 pt-4">
                     <label className="mb-2 block text-sm font-medium text-slate-700">
@@ -392,7 +449,7 @@ const WFHApprovals = () => {
                   </div>
                 )}
 
-                {!isPending && request.reviewed_at && (
+                {!isPending && !isExpired && request.reviewed_at && (
                   <p className="mt-4 text-xs text-slate-400">
                     Reviewed on:{' '}
                     {new Date(request.reviewed_at).toLocaleString('en-IN')}

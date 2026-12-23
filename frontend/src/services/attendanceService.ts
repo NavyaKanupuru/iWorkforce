@@ -11,6 +11,9 @@ export interface attendance {
   remark: string | null
 }
 
+// Time format: HH:MM (example: 09:05)
+type AttendanceTime = string
+
 // Get all attendance records (Manager and HR)
 export const getAllattendance = async (): Promise<attendance[]> => {
   const response = await api.get<attendance[]>('/attendance/')
@@ -45,15 +48,14 @@ export const checkOut = async (): Promise<attendance> => {
   return response.data
 }
 
-
 // Manager marks attendance manually
 export const markattendance = async (
   attendanceData: {
     employee_id: number
     attendance_date: string
-    check_in?: string | null
-    check_out?: string | null
-    status: 'present' | 'late' | 'half_day' | 'absent'
+    check_in?: AttendanceTime | null
+    check_out?: AttendanceTime | null
+    status: 'present' | 'half_day' | 'absent'
     remark?: string | null
   }
 ): Promise<attendance> => {
@@ -61,6 +63,7 @@ export const markattendance = async (
     '/attendance/',
     attendanceData
   )
+
   return response.data
 }
 
@@ -68,9 +71,9 @@ export const markattendance = async (
 export const updateattendance = async (
   attendanceId: number,
   attendanceData: {
-    check_in?: string | null
-    check_out?: string | null
-    status?: 'present' | 'late' | 'half_day' | 'absent'
+    check_in?: AttendanceTime | null
+    check_out?: AttendanceTime | null
+    status?: 'present' | 'half_day' | 'absent'
     remark?: string | null
   }
 ): Promise<attendance> => {
@@ -78,5 +81,6 @@ export const updateattendance = async (
     `/attendance/${attendanceId}`,
     attendanceData
   )
+
   return response.data
 }

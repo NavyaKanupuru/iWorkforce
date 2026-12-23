@@ -15,11 +15,26 @@ export interface LeaveRequest {
   paid_days: number
   lop_days: number
   reason: string | null
-  status: string
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired'
   applied_by: number
+
+  // Manager review details
+  manager_status: LeaveReviewStatus | null
+  manager_reviewed_by: number | null
+  manager_reviewed_at: string | null
+  manager_comments: string | null
+
+  // HR final review details
+  hr_status: LeaveReviewStatus | null
+  hr_reviewed_by: number | null
+  hr_reviewed_at: string | null
+  hr_comments: string | null
+
+  // Legacy review fields (HR final decision)
   reviewed_by: number | null
   reviewed_at: string | null
   comments: string | null
+
   medical_certificate_path?: string | null
 
   // Half-day details
@@ -33,25 +48,43 @@ export type LeaveReviewStatus = 'approved' | 'rejected'
 // Leave Request APIs
 // ==================================================
 
-// Get all leave requests
+// Get leave requests based on logged-in user's role
 export const getAllLeaveRequests = async (): Promise<LeaveRequest[]> => {
   const response = await api.get<LeaveRequest[]>('/leaves/requests')
   return response.data
 }
 
-// Review leave request
-export const reviewLeaveRequest = async (
+// Manager approves or rejects a leave request
+export const managerReviewLeaveRequest = async (
   leaveRequestId: number,
   status: LeaveReviewStatus,
   comments?: string
 ): Promise<LeaveRequest> => {
   const response = await api.put<LeaveRequest>(
-    `/leaves/requests/${leaveRequestId}/review`,
+    `/leaves/requests/${leaveRequestId}/manager-review`,
     {
       status,
       comments: comments || null
     }
   )
+
+  return response.data
+}
+
+// HR gives the final approval or rejection
+export const hrReviewLeaveRequest = async (
+  leaveRequestId: number,
+  status: LeaveReviewStatus,
+  comments?: string
+): Promise<LeaveRequest> => {
+  const response = await api.put<LeaveRequest>(
+    `/leaves/requests/${leaveRequestId}/hr-review`,
+    {
+      status,
+      comments: comments || null
+    }
+  )
+
   return response.data
 }
 
@@ -69,6 +102,7 @@ export const applyLeaveOnBehalf = async (leaveData: {
     '/leaves/requests/on-behalf',
     leaveData
   )
+
   return response.data
 }
 
@@ -86,6 +120,7 @@ export const applyLeave = async (leaveData: {
     '/leaves/requests',
     leaveData
   )
+
   return response.data
 }
 
@@ -112,6 +147,7 @@ export const getMyLeaveRequests = async (
   const response = await api.get<LeaveRequest[]>(
     `/leaves/employee/${employeeId}/requests`
   )
+
   return response.data
 }
 
@@ -122,6 +158,7 @@ export const getEmployeeLeaveRequests = async (
   const response = await api.get<LeaveRequest[]>(
     `/leaves/employee/${employeeId}/requests`
   )
+
   return response.data
 }
 
@@ -132,6 +169,7 @@ export const cancelLeaveRequest = async (
   const response = await api.put<LeaveRequest>(
     `/leaves/requests/${leaveRequestId}/cancel`
   )
+
   return response.data
 }
 
@@ -149,7 +187,6 @@ export interface LeaveType {
   is_active: boolean
 }
 
-// Data for creating a leave type
 export interface LeaveTypeCreate {
   leave_name: string
   description?: string | null
@@ -158,7 +195,6 @@ export interface LeaveTypeCreate {
   certificate_after_days?: number | null
 }
 
-// Data for updating a leave type
 export interface LeaveTypeUpdate {
   leave_name?: string
   description?: string | null
@@ -171,13 +207,11 @@ export interface LeaveTypeUpdate {
 // Leave Type APIs
 // ==================================================
 
-// Get all leave types
 export const getAllLeaveTypes = async (): Promise<LeaveType[]> => {
   const response = await api.get<LeaveType[]>('/leaves/types')
   return response.data
 }
 
-// Create a leave type
 export const createLeaveType = async (
   leaveData: LeaveTypeCreate
 ): Promise<LeaveType> => {
@@ -185,10 +219,10 @@ export const createLeaveType = async (
     '/leaves/types',
     leaveData
   )
+
   return response.data
 }
 
-// Update a leave type
 export const updateLeaveType = async (
   leaveTypeId: number,
   leaveData: LeaveTypeUpdate
@@ -197,10 +231,10 @@ export const updateLeaveType = async (
     `/leaves/types/${leaveTypeId}`,
     leaveData
   )
+
   return response.data
 }
 
-// Activate or deactivate a leave type
 export const updateLeaveTypeStatus = async (
   leaveTypeId: number,
   isActive: boolean
@@ -211,6 +245,7 @@ export const updateLeaveTypeStatus = async (
       is_active: isActive
     }
   )
+
   return response.data
 }
 
@@ -234,6 +269,7 @@ export const getMyLeaveBalance = async (
     '/leaves/my-balance',
     { params: leaveYear ? { leave_year: leaveYear } : {} }
   )
+
   return response.data
 }
 
@@ -246,5 +282,61 @@ export const getEmployeeLeaveBalances = async (
     `/leaves/balances/${employeeId}`,
     { params: leaveYear ? { leave_year: leaveYear } : {} }
   )
+
+  return response.data
+}
+
+// ==================================================
+// Work From Home Request Interface
+// ==================================================
+
+export interface WFHRequest {
+  wfh_request_id: number
+  employee_id: number
+  start_date: string
+  end_date: string
+  reason: string | null
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired'
+  applied_by: number
+  reviewed_by: number | null
+  reviewed_at: string | null
+  comments: string | null
+}
+
+// ==================================================
+// Comp Off Request Interface
+// ==================================================
+
+export interface CompOffRequest {
+  comp_off_request_id: number
+  batch_id: string | null
+  employee_id: number
+  worked_date: string
+  requested_date: string
+  reason: string | null
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired'
+  applied_by: number
+  reviewed_by: number | null
+  reviewed_at: string | null
+  comments: string | null
+  requested_days: number
+}
+
+// Get employee WFH requests
+export const getEmployeeWFHRequests = async (
+  employeeId: number
+): Promise<WFHRequest[]> => {
+  const response = await api.get(`/wfh/employee/${employeeId}`)
+  return response.data
+}
+
+// Get employee Comp Off requests
+export const getEmployeeCompOffRequests = async (
+  employeeId: number
+): Promise<CompOffRequest[]> => {
+  const response = await api.get(
+    `/comp-off/employee/${employeeId}/requests`
+  )
+
   return response.data
 }

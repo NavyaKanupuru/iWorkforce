@@ -12,17 +12,17 @@ IST = ZoneInfo("Asia/Kolkata")
 class attendanceCreate(BaseModel):
     employee_id: int
     attendance_date: date
-    check_in: Optional[datetime] = None
-    check_out: Optional[datetime] = None
-    status: Literal["present", "late", "half_day", "absent"] = "present"
+    check_in: Optional[time] = None
+    check_out: Optional[time] = None
+    status: Literal["present", "half_day", "absent"] = "present"
     remark: Optional[str] = None
 
 
 # 2. Schema for updating attendance
 class attendanceUpdate(BaseModel):
-    check_in: Optional[datetime] = None
-    check_out: Optional[datetime] = None
-    status: Optional[Literal["present", "late", "half_day", "absent"]] = None
+    check_in: Optional[time] = None
+    check_out: Optional[time] = None
+    status: Optional[Literal["present", "half_day", "absent"]] = None
     remark: Optional[str] = None
 
 
@@ -54,14 +54,12 @@ class attendanceResponse(BaseModel):
 # 4. Schema for attendance settings
 class attendanceSettingCreate(BaseModel):
     work_start_time: time
-    late_after_time: time
     absent_after_time: time
 
 
 # 5. Schema for updating attendance settings
 class attendanceSettingUpdate(BaseModel):
     work_start_time: Optional[time] = None
-    late_after_time: Optional[time] = None
     absent_after_time: Optional[time] = None
 
 
@@ -69,7 +67,6 @@ class attendanceSettingUpdate(BaseModel):
 class attendanceSettingResponse(BaseModel):
     setting_id: int
     work_start_time: time
-    late_after_time: time
     absent_after_time: time
     updated_by: Optional[int]
 

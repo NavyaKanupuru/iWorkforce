@@ -21,7 +21,7 @@ import {
     type Employee,
 } from '../../services/employeeService'
 
-type FilterStatus = 'all' | 'pending' | 'approved' | 'rejected'
+type FilterStatus = 'all' | 'pending' | 'approved' | 'rejected' | 'expired'
 
 function HRCompOff() {
     const [requests, setRequests] = useState<CompOffRequest[]>([])
@@ -57,7 +57,7 @@ function HRCompOff() {
     }
 
     useEffect(() => {
-        loadData()
+        void loadData()
     }, [])
 
     const employeeMap = useMemo(() => {
@@ -71,14 +71,18 @@ function HRCompOff() {
 
     const counts = {
         total: requests.length,
-        pending: requests.filter(r => r.status === 'pending').length,
-        approved: requests.filter(r => r.status === 'approved').length,
-        rejected: requests.filter(r => r.status === 'rejected').length,
+        pending: requests.filter(r => r.status.toLowerCase() === 'pending').length,
+        approved: requests.filter(r => r.status.toLowerCase() === 'approved').length,
+        rejected: requests.filter(r => r.status.toLowerCase() === 'rejected').length,
+        expired: requests.filter(r => r.status.toLowerCase() === 'expired').length,
     }
 
-    const filteredRequests = requests.filter(request =>
-        activeFilter === 'all' || request.status === activeFilter
-    )
+    const filteredRequests = requests.filter(request => {
+        return (
+            activeFilter === 'all' ||
+            request.status.toLowerCase() === activeFilter
+        )
+    })
 
     const handleReview = async (
         requestId: number,
@@ -128,6 +132,22 @@ function HRCompOff() {
         )
     }
 
+    const getStatusStyle = (status: string) => {
+        switch (status.toLowerCase()) {
+            case 'approved':
+                return 'bg-green-100 text-green-700'
+
+            case 'rejected':
+                return 'bg-red-100 text-red-700'
+
+            case 'expired':
+                return 'bg-slate-100 text-slate-700'
+
+            default:
+                return 'bg-amber-100 text-amber-700'
+        }
+    }
+
     const summaryCards = [
         {
             label: 'Total Requests',
@@ -157,6 +177,13 @@ function HRCompOff() {
             color: 'text-red-600',
             bg: 'bg-red-50',
         },
+        {
+            label: 'Expired',
+            value: counts.expired,
+            icon: Clock,
+            color: 'text-slate-600',
+            bg: 'bg-slate-100',
+        },
     ]
 
     const filters: FilterStatus[] = [
@@ -164,7 +191,13 @@ function HRCompOff() {
         'pending',
         'approved',
         'rejected',
+        'expired',
     ]
+
+    const getFilterLabel = (filter: FilterStatus) => {
+        if (filter === 'expired') return 'Expired'
+        return filter.charAt(0).toUpperCase() + filter.slice(1)
+    }
 
     return (
         <div className="space-y-6">
@@ -181,11 +214,15 @@ function HRCompOff() {
                 </div>
 
                 <button
-                    onClick={loadData}
+                    type="button"
+                    onClick={() => void loadData()}
                     disabled={loading}
                     className="flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
-                    <RefreshCw size={16} />
+                    <RefreshCw
+                        size={16}
+                        className={loading ? 'animate-spin' : ''}
+                    />
                     Refresh
                 </button>
             </div>
@@ -204,7 +241,7 @@ function HRCompOff() {
             )}
 
             {/* Summary Cards */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
                 {summaryCards.map(card => {
                     const Icon = card.icon
 
@@ -249,14 +286,20 @@ function HRCompOff() {
                         {filters.map(filter => (
                             <button
                                 key={filter}
+                                type="button"
                                 onClick={() => setActiveFilter(filter)}
-                                className={`rounded-lg px-4 py-2 text-sm font-medium capitalize ${
+                                className={`rounded-lg px-4 py-2 text-sm font-medium ${
                                     activeFilter === filter
                                         ? 'bg-blue-700 text-white'
                                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                                 }`}
                             >
-                                {filter}
+                                {getFilterLabel(filter)}
+                                {filter === 'expired' && (
+                                    <span className="ml-2">
+                                        ({counts.expired})
+                                    </span>
+                                )}
                             </button>
                         ))}
                     </div>
@@ -298,6 +341,12 @@ function HRCompOff() {
                                 {filteredRequests.map(request => {
                                     const employee = employeeMap.get(request.employee_id)
 
+                                    const isExpired =
+                                        request.status.toLowerCase() === 'expired'
+
+                                    const isPending =
+                                        request.status.toLowerCase() === 'pending'
+
                                     return (
                                         <tr
                                             key={request.comp_off_request_id}
@@ -331,20 +380,18 @@ function HRCompOff() {
 
                                             <td className="px-5 py-4">
                                                 <span
-                                                    className={`rounded-full px-3 py-1 text-xs font-medium capitalize ${
-                                                        request.status === 'approved'
-                                                            ? 'bg-green-100 text-green-700'
-                                                            : request.status === 'rejected'
-                                                                ? 'bg-red-100 text-red-700'
-                                                                : 'bg-amber-100 text-amber-700'
+                                                    className={`rounded-full px-3 py-1 text-xs font-medium ${
+                                                        getStatusStyle(request.status)
                                                     }`}
                                                 >
-                                                    {request.status}
+                                                    {isExpired
+                                                        ? 'Expired – Not Reviewed'
+                                                        : request.status}
                                                 </span>
                                             </td>
 
                                             <td className="px-5 py-4">
-                                                {request.status === 'pending' ? (
+                                                {isPending ? (
                                                     <div className="min-w-[190px] space-y-2">
                                                         <input
                                                             type="text"
@@ -361,6 +408,7 @@ function HRCompOff() {
 
                                                         <div className="flex gap-2">
                                                             <button
+                                                                type="button"
                                                                 onClick={() =>
                                                                     handleReview(
                                                                         request.comp_off_request_id,
@@ -377,6 +425,7 @@ function HRCompOff() {
                                                             </button>
 
                                                             <button
+                                                                type="button"
                                                                 onClick={() =>
                                                                     handleReview(
                                                                         request.comp_off_request_id,
@@ -390,6 +439,15 @@ function HRCompOff() {
                                                                 Reject
                                                             </button>
                                                         </div>
+                                                    </div>
+                                                ) : isExpired ? (
+                                                    <div className="min-w-[190px]">
+                                                        <span className="text-xs font-medium text-slate-600">
+                                                            Expired – Not Reviewed
+                                                        </span>
+                                                        <p className="mt-1 text-xs text-slate-500">
+                                                            This request was not reviewed before its requested date.
+                                                        </p>
                                                     </div>
                                                 ) : (
                                                     <span className="text-xs text-slate-400">

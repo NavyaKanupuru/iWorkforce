@@ -46,7 +46,10 @@ def check_employee_access(
             Employee.employee_id == employee_id
         ).first()
 
-        if employee and employee.reporting_manager_id == current_user.employee_id:
+        if (
+            employee
+            and employee.reporting_manager_id == current_user.employee_id
+        ):
             return
 
         raise HTTPException(
@@ -167,11 +170,14 @@ def get_employee_comp_off_balance(
         employee_id
     )
 
+    # Return zero balance if no Comp-Off record exists
     if balance is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Comp Off balance not found"
-        )
+        return {
+            "comp_off_balance_id": 0,
+            "employee_id": employee_id,
+            "granted_days": Decimal("0.00"),
+            "used_days": Decimal("0.00")
+        }
 
     return balance
 

@@ -1,3 +1,4 @@
+
 from sqlalchemy import (
     Column, Integer, String, Date, DateTime,
     Enum, ForeignKey, UniqueConstraint, text
@@ -29,7 +30,7 @@ class Attendance(Base):
     check_out = Column(DateTime)
 
     status = Column(
-        Enum("present", "late", "half_day", "absent"),
+        Enum("present", "half_day", "absent"),
         server_default=text("'present'")
     )
 

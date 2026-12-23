@@ -31,7 +31,7 @@ function attendanceModal({
   const [checkIn, setCheckIn] = useState('')
   const [checkOut, setCheckOut] = useState('')
   const [status, setStatus] = useState<
-    'present' | 'late' | 'half_day' | 'absent'
+    'present' | 'half_day' | 'absent'
   >('present')
   const [remark, setRemark] = useState('')
   const [loading, setLoading] = useState(false)
@@ -58,7 +58,6 @@ function attendanceModal({
       setStatus(
         selectedattendance.status as
           | 'present'
-          | 'late'
           | 'half_day'
           | 'absent'
       )
@@ -221,7 +220,6 @@ function attendanceModal({
                 setStatus(
                   e.target.value as
                     | 'present'
-                    | 'late'
                     | 'half_day'
                     | 'absent'
                 )
